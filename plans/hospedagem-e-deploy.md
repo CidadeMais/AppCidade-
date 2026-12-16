@@ -1,7 +1,7 @@
 ---
 status: em-andamento
 tema: infra / hospedagem / CI-CD / arquitetura de repositórios
-atualizado: 2026-11-15
+atualizado: 2026-11-18
 ---
 
 # Hospedagem, arquitetura de repositórios e CI/CD
@@ -777,4 +777,42 @@ Script fora do repositório, contra a URL pública, com usuário e ocorrência "
   2. `eas env:set` (o `env:create` foi descontinuado): `EXPO_PUBLIC_API_URL=https://api.<dominio>` no `preview`.
   3. Novo build preview. A URL vai **dentro** do APK, então quem tem o APK antigo segue no endereço do Railway até instalar o novo (ou até existir o `expo-updates`).
   4. Só remover o domínio `*.up.railway.app` quando ninguém mais usar APKs antigos.
+
+## 2026-11-18 — Deploy da API nova e novo APK preview
+
+### Pedido (prompt estruturado)
+**Mensagem original:** "pode fazer o deploy e gerar o apk novo"
+
+**Papel e objetivo:** atue como engenheiro DevOps. Publique em produção a API com D-032 (edição e remoção) e D-033 (sessão longa), incluindo as 2 migrations aditivas, e gere um APK preview que aponte para a produção e contenha D-030 a D-033.
+
+**Contexto:**
+- Deploy pela CLI (`railway up -s api --detach`), porque o GitHub ainda não está ligado.
+- O pre-deploy roda `prisma migrate deploy` no Neon.
+- O APK sai do EAS, perfil `preview`, com `EXPO_PUBLIC_API_URL` de produção.
+
+**Passos:**
+1. Conferir os testes (API 22/22, mobile 31/31 e `tsc`, já rodados).
+2. `railway up`.
+3. Acompanhar o build e o pre-deploy.
+4. Verificar `/health/ready`, a lista e as rotas novas (`/auth/refresh` → 401 com token falso; `PATCH /occurrences/:id` → 401 sem login).
+5. `eas build -p android --profile preview` e entregar o link.
+
+**Restrições:**
+- não imprimir segredos;
+- não mudar variáveis de produção (`REFRESH_TOKEN_TTL_DAYS` usa o padrão 60);
+- se a migration falhar, parar e relatar.
+
+**Modo:** executar.
+
+### Resultado (2026-11-18)
+**API (Railway):** deploy `4223f286` via `railway up -s api --detach` → **SUCCESS**.
+- **Pre-deploy:** `prisma migrate deploy` aplicou `20261118020421_occurrence_soft_delete` e `20261118231823_refresh_tokens` no Neon ("All migrations have been successfully applied").
+- **Verificação em produção:**
+  - `/health/ready` 200;
+  - `GET /occurrences` 200;
+  - `POST /auth/refresh` com token falso → 401 "Sessão expirada";
+  - `PATCH /occurrences/:id` sem login → 401.
+- Nenhuma variável de produção alterada.
+
+**APK preview (EAS):** build `5c40e13e-1859-42e2-b466-6a3aa2b4b44a`, perfil `preview`, com `EXPO_PUBLIC_API_URL` de produção (variável do ambiente "preview" do EAS). **FINISHED**. APK: https://expo.dev/artifacts/eas/WJdlcVH1JTC1aysklZXeyf64n8lBOihWhF35ZEmtjtc.apk (contém D-030 a D-033). Falta: instalar e validar no aparelho.
 

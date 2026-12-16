@@ -31,17 +31,19 @@ enum EvaluationType {
 
 /// Cidadão, gestor ou admin. Senha apenas como passwordHash.
 model User {
-  id                   String   @id @default(uuid())
-  email                String   @unique
+  id                   String    @id @default(uuid())
+  email                String    @unique
   passwordHash         String
   name                 String
-  /// CPF apenas com dígitos. Não expor em endpoints públicos.
-  cpf                  String   @unique @db.VarChar(11)
-  role                 Role     @default(CITIZEN)
-  reputationScore      Int      @default(0)
+  /// CPF apenas com dígitos. Não é mais pedido no cadastro (D-035): contas novas ficam null.
+  /// Não expor em endpoints públicos.
+  cpf                  String?   @unique @db.VarChar(11)
+  role                 Role      @default(CITIZEN)
+  reputationScore      Int       @default(0)
   /// CEP residencial (8 dígitos), usado para determinar o bairro.
-  cep                  String   @db.VarChar(8)
-  /// Nome do bairro retornado/normalizado no cadastro (exibição).
+  cep                  String    @db.VarChar(8)
+  /// Nome do bairro resolvido pelo CEP no cadastro (exibição no perfil e agrupamento futuro dos
+  /// pontos por bairro de residência; cada evento do livro-razão guarda uma cópia, D-036).
   neighborhood         String
   /// Polígono oficial usado no geofencing. Não aceitar bairro livre do client.
   santosNeighborhoodId String?
@@ -49,17 +51,25 @@ model User {
   avatarUrl            String?
   /// Id do arquivo no Cloudinary ou "local-<uuid>", usado para apagar a foto anterior.
   avatarPublicId       String?
-  createdAt            DateTime @default(now())
-  updatedAt            DateTime @updatedAt
+  /// Conta bloqueada pela moderação (D-037): não entra nem grava nada. null = ativa.
+  blockedAt            DateTime?
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
 
   santosNeighborhood SantosNeighborhood?       @relation(fields: [santosNeighborhoodId], references: [id])
   occurrences        Occurrence[]
   evaluations        Evaluation[]
   statusChanges      OccurrenceStatusHistory[]
+  situationVotes     SituationVote[]
+  supports           OccurrenceSupport[]
+  contributions      ContributionEvent[]
+  comments           Comment[]
+  notifications      Notification[]
+  reports            ContentReport[]           @relation("reporter")
+  reviewedReports    ContentReport[]           @relation("reviewer")
+  refreshTokens      RefreshToken[]
 
   @@index([santosNeighborhoodId])
-  refreshTokens RefreshToken[]
-
   @@map("users")
 }
 
@@ -108,12 +118,33 @@ model Occurrence {
   /// Remoção suave pelo autor (D-032): some do app, mas avaliações e histórico ficam. null = ativa.
   deletedAt     DateTime?
 
-  category      Category                  @relation(fields: [categoryId], references: [id])
-  subcategory   Subcategory?              @relation(fields: [subcategoryId], references: [id], onDelete: Restrict)
-  user          User                      @relation(fields: [userId], references: [id])
-  media         OccurrenceMedia[]
-  evaluations   Evaluation[]
-  statusHistory OccurrenceStatusHistory[]
+  /// Validação comunitária (D-036): camada separada do status oficial. Valores desnormalizados,
+  /// recalculados a cada voto (o mapa e a lista não recalculam).
+  communityState   CommunityState @default(NONE)
+  communityStateAt DateTime       @default(now())
+  /// Último voto de situação (de qualquer pessoa, inclusive o autor). null = nunca votada.
+  lastSituationAt  DateTime?
+  /// Pessoas com "ainda está aqui" válido no último cálculo (sem o autor).
+  stillThereCount  Int            @default(0)
+  /// Pessoas com "parece resolvido" válido no último cálculo.
+  resolvedCount    Int            @default(0)
+  supportCount     Int            @default(0)
+  reopenCount      Int            @default(0)
+
+  /// Oculta por denúncias (provisório) ou pela moderação (D-037). null = visível.
+  hiddenAt     DateTime?
+  hiddenReason HiddenReason?
+
+  category         Category                  @relation(fields: [categoryId], references: [id])
+  subcategory      Subcategory?              @relation(fields: [subcategoryId], references: [id], onDelete: Restrict)
+  user             User                      @relation(fields: [userId], references: [id])
+  media            OccurrenceMedia[]
+  evaluations      Evaluation[]
+  statusHistory    OccurrenceStatusHistory[]
+  situationVotes   SituationVote[]
+  supports         OccurrenceSupport[]
+  communityHistory CommunityStateHistory[]
+  comments         Comment[]
 
   @@index([userId])
   @@index([categoryId])
@@ -198,4 +229,233 @@ model RefreshToken {
 
   @@index([userId])
   @@map("refresh_tokens")
+}
+
+// ---------------------------------------------------------------------------------------
+// Validação comunitária e livro-razão (plano gamificacao-e-validacao-comunitaria, D-036)
+// ---------------------------------------------------------------------------------------
+
+/// Estado comunitário (camada separada do status oficial). "Desatualizada" é só exibição.
+enum CommunityState {
+  NONE
+  CONFIRMED
+  CHECKING
+  MAYBE_RESOLVED
+  COMMUNITY_RESOLVED
+  REOPENED
+}
+
+enum SituationKind {
+  STILL_THERE
+  RESOLVED
+}
+
+/// Faixa de distância no momento do voto (as coordenadas do usuário não são guardadas).
+enum DistanceBucket {
+  NEAR
+  MID
+  FAR
+  UNKNOWN
+}
+
+enum CommunityActor {
+  SYSTEM
+}
+
+enum ContributionType {
+  OCCURRENCE_CREATED
+  SITUATION_STILL_THERE
+  SITUATION_RESOLVED
+  COVERAGE_BONUS
+  REPORT_UPHELD
+  OCCURRENCE_INVALIDATED
+}
+
+enum ContributionStatus {
+  PENDING
+  GRANTED
+  REVERSED
+}
+
+/// Voto de situação com histórico: o vigente é o último sem supersededAt.
+model SituationVote {
+  id             String         @id @default(uuid())
+  occurrenceId   String
+  userId         String
+  kind           SituationKind
+  distanceBucket DistanceBucket @default(UNKNOWN)
+  /// Reservado para a detecção de padrões (Fase 3); hoje sempre false.
+  suspicious     Boolean        @default(false)
+  createdAt      DateTime       @default(now())
+  supersededAt   DateTime?
+
+  occurrence Occurrence @relation(fields: [occurrenceId], references: [id], onDelete: Cascade)
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([occurrenceId, createdAt])
+  @@index([userId])
+  @@map("situation_votes")
+}
+
+/// "Também me afeta": prioridade, não valida existência.
+model OccurrenceSupport {
+  occurrenceId String
+  userId       String
+  createdAt    DateTime @default(now())
+
+  occurrence Occurrence @relation(fields: [occurrenceId], references: [id], onDelete: Cascade)
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, occurrenceId])
+  @@index([occurrenceId])
+  @@map("occurrence_supports")
+}
+
+/// Auditoria do estado comunitário (não usa OccurrenceStatusHistory, que exige um usuário).
+model CommunityStateHistory {
+  id           String          @id @default(uuid())
+  occurrenceId String
+  from         CommunityState?
+  to           CommunityState
+  /// Contadores no momento da mudança (pessoas confirmando/resolvendo etc.).
+  reason       Json
+  actor        CommunityActor  @default(SYSTEM)
+  createdAt    DateTime        @default(now())
+
+  occurrence Occurrence @relation(fields: [occurrenceId], references: [id], onDelete: Cascade)
+
+  @@index([occurrenceId, createdAt])
+  @@map("community_state_history")
+}
+
+/// Livro-razão de contribuições: fonte da verdade dos pontos (Fase 3). Na Fase 1 só grava
+/// eventos PENDING, para calcular pontos retroativamente depois.
+model ContributionEvent {
+  id             String             @id @default(uuid())
+  userId         String
+  type           ContributionType
+  /// Pontos propostos (tabela 7.2 do plano); só contam quando GRANTED.
+  points         Int
+  refType        String
+  refId          String
+  status         ContributionStatus @default(PENDING)
+  /// Cópia do bairro de residência (pelo CEP) no momento, para agrupar por bairro (Fase 4).
+  neighborhood   String?
+  createdAt      DateTime           @default(now())
+  decidedAt      DateTime?
+  /// Por que foi decidido (D-038): CONFIRMED, OFFICIAL, RESOLVED, MODERATION, CAPPED (concedidos);
+  /// INVALIDATED, REOPENED (erros) e REMOVED_BY_AUTHOR (sem erro).
+  decisionReason String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, status])
+  @@index([refType, refId])
+  @@map("contribution_events")
+}
+
+// ---------------------------------------------------------------------------------------
+// Denúncia, moderação e comentários (Fase 2, D-037)
+// ---------------------------------------------------------------------------------------
+
+enum ReportTarget {
+  OCCURRENCE
+  COMMENT
+}
+
+enum ReportReason {
+  FALSE
+  DUPLICATE
+  WRONG_LOCATION
+  INAPPROPRIATE
+}
+
+enum ReportStatus {
+  OPEN
+  UPHELD
+  REJECTED
+}
+
+/// REPORTS = 3 denúncias abertas (provisório, até a revisão); MODERATOR = decisão da moderação.
+enum HiddenReason {
+  REPORTS
+  MODERATOR
+}
+
+/// Comentário plano (sem respostas). Exclusão e ocultação lógicas.
+model Comment {
+  id              String        @id @default(uuid())
+  occurrenceId    String
+  userId          String
+  body            String        @db.VarChar(500)
+  /// Voto de situação de quem comentou, se feito pouco antes (selo do voto na linha do tempo).
+  situationVoteId String?
+  createdAt       DateTime      @default(now())
+  editedAt        DateTime?
+  deletedAt       DateTime?
+  hiddenAt        DateTime?
+  hiddenReason    HiddenReason?
+
+  occurrence Occurrence @relation(fields: [occurrenceId], references: [id], onDelete: Cascade)
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([occurrenceId, createdAt])
+  @@index([userId])
+  @@map("comments")
+}
+
+/// Denúncia de conteúdo: fila de moderação. Uma por pessoa por alvo.
+model ContentReport {
+  id           String       @id @default(uuid())
+  reporterId   String
+  targetType   ReportTarget
+  targetId     String
+  reason       ReportReason
+  note         String?      @db.VarChar(300)
+  status       ReportStatus @default(OPEN)
+  reviewedById String?
+  reviewedAt   DateTime?
+  createdAt    DateTime     @default(now())
+
+  reporter   User  @relation("reporter", fields: [reporterId], references: [id], onDelete: Cascade)
+  reviewedBy User? @relation("reviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+
+  @@unique([reporterId, targetType, targetId])
+  @@index([targetType, targetId, status])
+  @@index([status, createdAt])
+  @@map("content_reports")
+}
+
+// ---------------------------------------------------------------------------------------
+// Notificações dentro do app (Fase 3, D-038). Sem push.
+// ---------------------------------------------------------------------------------------
+
+enum NotificationType {
+  COMMUNITY_STATE
+  OFFICIAL_STATUS
+  NEW_COMMENT
+  MODERATION
+  POINTS
+  LEVEL_UP
+}
+
+model Notification {
+  id           String           @id @default(uuid())
+  userId       String
+  type         NotificationType
+  title        String           @db.VarChar(120)
+  body         String           @db.VarChar(300)
+  occurrenceId String?
+  /// Pontos ganhos (+) ou revertidos (−), quando for o caso.
+  points       Int?
+  /// Evita repetir o mesmo aviso (ex.: "COMMUNITY_RESOLVED:<ocorrência>").
+  dedupeKey    String?
+  readAt       DateTime?
+  createdAt    DateTime         @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, dedupeKey])
+  @@index([userId, createdAt])
+  @@map("notifications")
 }

@@ -1,7 +1,7 @@
 ---
-status: planejado
+status: implementado
 tema: participação comunitária / validação / gamificação / reputação
-atualizado: 2026-11-15
+atualizado: 2026-12-09
 ---
 
 # Gamificação, reputação e validação comunitária
@@ -721,3 +721,499 @@ flowchart TD
 - Nenhum arquivo de código, schema, migration, endpoint, dependência ou tela foi alterado.
 - A única alteração no repositório é este documento em `plans/`.
 - As limitações encontradas (seção 2.6) foram só documentadas. Por exemplo, o 409 ao reabrir o detalhe já votado é um defeito real de UX, a corrigir na Fase 0.
+
+---
+
+## 2026-12-08 — Atualização do plano, cadastro por CEP e execução das Fases 0 e 1
+
+### Pedido (prompt estruturado)
+**Mensagem original:** "quero atualizar o plano com as novas mudanças e atualizar tambem que agora o cadastro vai ser feito por meio do cep do usuario e vai pegar o bairro dele pra exibir no perfil e pra ser usado posteriormente no sistemas de pontuacoes, atualize o plano e execute ele na nova branch que criei, quero tambem melhorar a tela de ocorrencias a estetica dela sem sair do padrao do app"
+
+**Respostas do usuário às perguntas de escopo:**
+- **Escopo:** Fases 0 e 1.
+- **Tela:** "detalhes da ocorrência".
+- **Status:** duas camadas.
+
+**Papel e objetivo:** atue como engenheiro full-stack (Fastify + Prisma + Expo) e designer de produto. Entregue, na branch `feature/gamificacao-validacao-comunitaria`:
+1. o plano atualizado com as decisões posteriores;
+2. o cadastro por CEP, sem CPF (D-035), com o bairro no perfil e guardado para a pontuação;
+3. as Fases 0 e 1 implementadas e testadas;
+4. a tela de detalhes da ocorrência redesenhada dentro do padrão visual do app.
+
+**Contexto:**
+- D-032 (edição e remoção pelo autor), D-033 (sessão longa), D-034 (ocorrência em qualquer local) e D-035 (CPF fora do cadastro) vieram depois do estudo de 15/11.
+- O prazo de 26/11 passou.
+- O perfil já mostra "bairro, Santos" (D-025).
+
+**Restrições:**
+- migrations aditivas e preservação dos dados (votos atuais migrados, não apagados sem destino);
+- o app antigo instalado (APK preview) precisa continuar funcionando;
+- status oficial intocado;
+- sem comentários nem denúncia (Fase 2);
+- sem pontos visíveis (Fase 3);
+- regras do `AGENTS.md`.
+
+**Modo:** planejar e implementar.
+
+### Atualizações do estudo de 15/11
+| Ponto do estudo | Mudança |
+|---|---|
+| 2.3 "JWT ~15 min sem refresh" | Resolvido: sessão longa (D-033) |
+| 2.3 e 9 "conta criada via CPF único limita contas falsas" | **Não vale mais.** O CPF sai do cadastro (D-035); ele nunca foi validado, então nunca limitou contas falsas. A proteção vem das regras de validação (mínimo de pessoas, conta com mais de 24 h, quarentena), do limite de requisições e da moderação (Fase 2, agora mais prioritária) |
+| 2.1 / 2.6.4 "bairro da ocorrência não existe; ranking exige polígonos" | Para **pessoas**, o bairro passa a vir do **CEP de residência** (`users.neighborhood`, resolvido pelo ViaCEP para qualquer CEP de Santos), sem depender dos polígonos. Cada evento do livro-razão grava uma **cópia do bairro do usuário no momento**, para que "Destaques do bairro" (Fase 4) agrupe pontos por bairro de residência mesmo se a pessoa mudar o CEP depois. O bairro **da ocorrência** continua dependendo dos polígonos e só entra se a Fase 4 precisar |
+| 7.6 (bônus por outro bairro) | Continua não recomendado. O bairro de residência serve para **agrupar** (destaques por bairro), não para dar bônus por deslocamento |
+| Ocorrências removidas (D-032) | Votos e apoios ficam no banco; os eventos de pontos da criação passam a "revertido" na remoção |
+| Local livre (D-034) | O estado comunitário vale para qualquer ponto. A faixa de distância do voto continua sendo só sinal |
+| 14 "Para a entrega de 26/nov" | Prazo passado; escopo decidido pelo usuário: Fases 0 e 1 |
+
+### Decisões tomadas (respostas à seção 16, só no que a Fase 1 precisa)
+| Item da seção 16 | Decisão | Motivo |
+|---|---|---|
+| 3. Oficial × comunitário | **Duas camadas** (escolha do usuário) | Seção 6.1 |
+| 2. Voto a distância | **Só registrar** a faixa (perto, médio, longe, sem localização); **todos pesam 1** na Fase 1; nada é bloqueado | Seção 6.3: sem histórico para calibrar; GPS falsificável |
+| 7. Prazos | Valores do estudo: janela de 30 dias, quarentena de 7, reabertura até 90, desatualizada em 60, intervalo de 24 h para mudar o voto, conta com mais de 24 h | Calibrar com dados |
+| 8. Agendador | **Cálculo na leitura**, sem infraestrutura nova. A quarentena vencida aparece como "resolvida pela comunidade" ao ler e é gravada na próxima escrita (com a data real do vencimento no histórico) | Sem jobs no projeto |
+| 6. Resolvida no mapa | **Sem mudança no mapa nesta etapa** (os marcadores seguem o status oficial). O selo comunitário aparece nos detalhes | Bitmaps dos marcadores (D-027/D-031); fica para depois |
+| Ocorrência com status oficial final (`RESOLVIDA`, `ARQUIVADA`, `INVALIDA`) | O estado comunitário congela e a votação de situação fica fechada (409) | Seção 6.2; o "voltou" sobre oficial é da Fase 2 (alerta ao gestor) |
+| "Ainda está aqui" do autor | **Aceito e registrado, mas não conta** para confirmar; conta para "atividade" (tira o selo de desatualizada). O "parece resolvido" do autor leva a "possivelmente resolvida" | Seção 6.4; permite a pergunta ao autor depois de 30 dias |
+| Apoio do autor | Bloqueado (409) | Autoapoio não tem sentido |
+| Avaliações antigas (`evaluations`) | **Migradas:** `PERSISTE` → voto "ainda está aqui"; `UTIL` → apoio; `INCORRETA` **fica** em `evaluations` até a denúncia (Fase 2). Os votos do autor na própria ocorrência ficam onde estão (já eram ignorados) | Seção 11 |
+| App antigo (APK preview) | `POST /occurrences/:id/evaluations` continua respondendo, traduzido para o modelo novo (`UTIL` = apoio, `PERSISTE` = "ainda está aqui", `INCORRETA` = avaliação antiga). O DTO mantém `votes` (com contagens equivalentes) | Não quebrar quem não atualizou |
+| Reputação 0–5 (D-024, item 4) | **Mantida** até a Fase 3, recalculada com as tabelas novas sem mudar o significado: apoios + "ainda está aqui" recebidos = positivos; "incorreta" recebida = negativo | O perfil e o Figma não mudam agora |
+| Comentários, denúncia, moderação | Fase 2 | Escopo |
+
+### Desenho técnico
+**Banco** (migrations aditivas):
+- `users.cpf` opcional (D-035).
+- Novas tabelas:
+  - `situation_votes` (com histórico: `supersededAt`; faixa de distância; `suspicious`);
+  - `occurrence_supports`;
+  - `community_state_history` (ator: sistema);
+  - `contribution_events` (livro-razão: tipo, pontos propostos, referência, `PENDING/GRANTED/REVERSED`, **bairro do usuário no momento**).
+- `occurrences` ganha estado comunitário, data do estado, última atividade e contadores (confirmações válidas, "resolvido" válidos, apoios, reaberturas).
+- Migração de dados de `evaluations` dentro da própria migration.
+
+**Motor de estado** (`modules/community/community-state.ts`, função pura testável + aplicação com `SELECT … FOR UPDATE`):
+- **Votos válidos:** o último de cada pessoa, dos últimos 30 dias, de conta com mais de 24 h, não suspeito.
+- **Confirmações (A):** pessoas diferentes com "ainda está aqui" válido, **sem o autor**.
+- **Resoluções (R):** pessoas diferentes com "parece resolvido" válido, **com o autor**.
+- **Limite de resolução:** (R ≥ 3, R ÷ (R + A) ≥ 0,75 e o "resolvido" mais recente posterior ao último "ainda está aqui") **ou** "resolvido" do autor posterior ao último "ainda está aqui".
+- **Transições:**
+  - qualquer estado aberto → **possivelmente resolvida** ao atingir o limite;
+  - senão, A ≥ 2 e A > R → **confirmada**;
+  - senão, R ≥ 1 → **em verificação**;
+  - "reaberta" se mantém até haver confirmações ou novo "resolvido".
+- **Quarentena:**
+  - 7 dias sem "ainda está aqui" de outra pessoa → **resolvida pela comunidade** (calculado na leitura);
+  - 1 contestação durante a quarentena → **reaberta**.
+- **Depois de resolvida:** até 90 dias, 2 pessoas diferentes com "ainda está aqui" → **reaberta**.
+- **Desatualizada:** só exibição; nenhuma atividade de situação em 60 dias.
+
+**API:**
+- `PUT /occurrences/:id/situation` `{ kind, latitude?, longitude? }`:
+  - só guarda a faixa de distância, nunca as coordenadas;
+  - mudar de voto exige 24 h desde o último;
+  - repetir o mesmo voto não faz nada.
+- `PUT` e `DELETE /occurrences/:id/support`.
+- `GET /occurrences/:id/timeline`: criação, mudanças de status oficial e de estado comunitário.
+- `GET /occurrences/similar?latitude&longitude&categoryId`: ocorrências abertas da mesma categoria a menos de 50 m, para o aviso de duplicata.
+- O detalhe com login devolve `viewer.myVote` (com a data a partir da qual pode mudar) e `viewer.supported`. Isso corrige o 409 ao reabrir.
+- Lista e detalhe trazem `community` (estado efetivo, confirmações, apoios, última atividade, desatualizada).
+- **Livro-razão:** grava pendentes, sem conceder:
+  - criação (10);
+  - "ainda está aqui" (2) e "resolvido" (3), uma vez por pessoa e ocorrência a cada 30 dias;
+  - bônus de cobertura (+3) na primeira verificação de ocorrência parada há 30 dias.
+  - Nada para o autor. A remoção da ocorrência reverte os pontos da criação.
+- **Limite de requisições** (limitador próprio em memória, `plugins/rate-limit.ts`; **mudança de estratégia**: o `npm install @fastify/rate-limit` falhou com erro interno do instalador (`arborist`, "Cannot read properties of null (reading location)"). O plugin usaria o mesmo armazenamento em memória, adequado a uma instância só no Railway. Com várias instâncias, trocar por Redis):
+  - geral: 300/min por IP;
+  - votos e apoios: 30/h por usuário;
+  - criação: 10/dia;
+  - envio de foto: 30/h;
+  - login: 10 a cada 15 min por IP;
+  - cadastro: 5/h por IP.
+  - Desligado nos testes, salvo no teste próprio. `trustProxy` em produção (Railway).
+- **Cadastro:** `cpf` deixa de ser exigido; se um app antigo enviar, é ignorado (não é gravado).
+
+**App:**
+- Cadastro sem o campo CPF; o perfil continua mostrando "bairro, Santos".
+- **Detalhes redesenhados** (mesmos tokens do Figma):
+  - foto no topo, com o canto característico;
+  - cabeçalho com categoria e status oficial;
+  - **cartão "Situação na comunidade"**: selo de estado com borda tracejada, cores que não são o verde "Resolvido", texto com "parece" e "segundo a comunidade", "N pessoas confirmaram · última há X";
+  - botões "Ainda está aqui" e "Parece resolvido", com o voto atual marcado;
+  - "Também me afeta (N)";
+  - informações em linhas com ícones;
+  - linha do tempo;
+  - seção do autor com a pergunta depois de 30 dias.
+- **Criação:** aviso "Há uma ocorrência parecida a X m. É a mesma?" antes de enviar, com "Ver a existente" ou "Registrar mesmo assim".
+
+### Etapas
+- [x] Schema + migration (CPF opcional, tabelas novas, campos em `occurrences`, migração de `evaluations`)
+- [x] API: motor de estado (puro) + serviço com bloqueio de linha
+- [x] API: rotas de situação, apoio, linha do tempo e parecidas; `viewer` e `community` nos DTOs; avaliações antigas traduzidas; reputação e perfil nas tabelas novas; remoção reverte o livro-razão
+- [x] API: limite de requisições e `trustProxy`
+- [x] API: cadastro sem CPF
+- [x] Testes: motor puro (unidade) e integração (regras da seção 8, autor, 24 h, conta nova, quarentena, reabertura, oficial final, apoio, parecidas, linha do tempo, migração de avaliações antigas, limite, cadastro sem CPF); testes antigos ajustados ao novo significado
+- [x] App: tipos, `lib/community.ts` (rótulos e cores, testado), detalhes redesenhados, aviso de duplicata, cadastro sem CPF
+- [x] Validação: `tsc`, vitest (API e mobile), bundle Android, migration no banco local
+- [x] Documentação: decisões novas, PROJECT_CONTEXT (regras, rotas, modelo, estado), resultado aqui
+
+### Fora desta etapa
+- Comentários, denúncia e moderação (Fase 2).
+- Pontos visíveis, níveis e confiabilidade (Fase 3).
+- Selo no mapa.
+- Push e notificações.
+- Detecção de padrões suspeitos (o campo existe, sempre `false`).
+- Alerta ao gestor de "o problema voltou" sobre status oficial resolvido.
+
+### Resultado (2026-12-08)
+**Branch:** `feature/gamificacao-validacao-comunitaria` (nada commitado).
+
+**Banco:** `20261208120000_community_validation`. Aditiva, com migração de dados:
+- `users.cpf` opcional;
+- 4 tabelas novas e 7 campos em `occurrences`;
+- avaliações `PERSISTE`/`UTIL` → votos e apoios;
+- estado inicial;
+- livro-razão das ocorrências existentes.
+
+**API:**
+- `modules/community/community-state.ts`: motor puro;
+- `modules/community/community.service.ts`: voto, apoio, viewer, linha do tempo, parecidas, livro-razão;
+- `plugins/rate-limit.ts`;
+- rotas novas em `occurrence.routes.ts`;
+- DTO com `community` e `votes` equivalentes;
+- rota antiga de avaliação traduzida;
+- reputação e perfil nas tabelas novas;
+- remoção reverte o livro-razão;
+- cadastro sem CPF;
+- limites em cadastro, login, foto e criação;
+- `trustProxy` em produção.
+
+**App:**
+- `components/OccurrenceDetails.tsx` redesenhado:
+  - foto no topo, cabeçalho e título;
+  - **cartão "Situação na comunidade"**: selo tracejado sem o verde, frase com "parece" e "segundo a comunidade", última verificação, botões "Ainda está aqui" e "Parece resolvido" com o voto atual e a espera de 24 h, "Também me afeta (N)", pergunta ao autor depois de 30 dias, aviso de "desatualizada" e votação encerrada;
+  - linhas de informação com ícones;
+  - **Histórico** (linha do tempo);
+  - seção do autor mantida.
+- `lib/community.ts`: textos, com testes.
+- `hooks/use-feed.ts`: `useTimeline`.
+- `lib/types.ts`: comunidade, `viewer.myVote`/`supported`, `cpf` anulável.
+- `(auth)/register.tsx`: sem CPF, com "CEP de onde você mora".
+- `(tabs)/create.tsx`: aviso de duplicata ("Ver a existente" / "Registrar mesmo assim").
+
+**Testes:**
+
+| Teste | Resultado |
+|---|---|
+| `test/community-state.test.ts` (motor puro) | **11/11** |
+| Suíte da API num **branch temporário do Neon** (cópia da produção; o Docker local não abriu sem permissão de administrador) | **43/44**. A única falha é o login do admin com a senha do seed local (`admin1234`), que não vale na cópia da produção: é do ambiente, não do código. Rodar de novo no banco local |
+| `test/community.integration.test.ts` (11 novos) | cadastro sem CPF (e app antigo ignorado), confirmação por 2 e autor que não se confirma, meu voto, troca em 24 h e histórico, conta nova não conta, resolução pelo autor e reabertura, 3 pessoas mais quarentena (cálculo na leitura) sem mexer no oficial, oficial encerrado congela, apoio liga/desliga, livro-razão (pendentes com bairro, nada para o autor, remoção reverte), parecidas a < 50 m, limite (6º cadastro → 429) |
+| Testes antigos ajustados | `foundation` (rota antiga traduzida: apoio do autor → 409; "persiste" do autor registrado sem confirmar); `occurrence-author` (`viewer` com campos novos) |
+| Migration sobre a cópia da produção | Aplicada sem erro; 6 ocorrências, todas "sem confirmação"; 6 eventos de criação pendentes; 1 avaliação do autor na própria ocorrência mantida em `evaluations` |
+| `npx vitest run apps/mobile/lib` | **36/36** (5 novos de `community.test.ts`) |
+| `tsc --noEmit` | API e mobile OK |
+| `expo export --platform android` | OK (1560 módulos) |
+
+O branch temporário do Neon foi apagado depois dos testes (só resta `main`).
+
+**Não testado (aparelho):**
+- visual do cartão e do histórico;
+- votar com e sem localização;
+- aviso de duplicata nativo;
+- cadastro sem CPF no app.
+
+**Pendências:**
+- ~~rodar a suíte no banco local (Docker) para fechar 44/44~~ **feito em 2026-12-08:** migration aplicada no Postgres local, seed e suíte da API **44/44** (o login do admin passa com o seed local);
+- testar no aparelho e calibrar;
+- **produção:** deploy da API (o pre-deploy aplica a migration) e novo APK;
+- Capítulo 2 do TCC sem CPF;
+- próximas fases: denúncia e moderação (Fase 2, prioritária sem CPF), pontos visíveis (Fase 3), selo no mapa.
+
+---
+
+## 2026-12-09 — Fase 2: denúncia, moderação e comentários
+
+### Pedido (prompt estruturado)
+**Mensagem original:** "ok pode partir pra proxima parte do plano"
+
+**Respostas do usuário:**
+- **Identidade nos comentários:** primeiro nome + inicial.
+- **Moderação:** dentro do app.
+- **Escopo:** denúncia, moderação e comentários, sem foto (2b fica para depois).
+
+**Papel e objetivo:** atue como engenheiro full-stack e designer de produto. Implemente a Fase 2 (seções 5, 9 e 14 do estudo), na mesma branch `feature/gamificacao-validacao-comunitaria`:
+- denúncia de ocorrências e comentários, com ocultação provisória automática;
+- tela de moderação para MANAGER/ADMIN dentro do app (fila, decidir, mudar o status oficial, bloquear conta);
+- comentários planos ligados aos votos de situação, na linha do tempo.
+
+**Contexto:**
+- Com o CPF fora do cadastro (D-035), a moderação é a principal proteção contra conteúdo ofensivo.
+- Fases 0 e 1 prontas (D-036), ainda sem commit.
+
+**Restrições:**
+- migrations aditivas com migração de dados ("incorreta" → denúncia);
+- o autor da ocorrência continua oculto na ocorrência (regra 4); o nome só aparece nos comentários que a própria pessoa escreve;
+- sem fotos em comentários;
+- o app antigo continua funcionando;
+- regras do `AGENTS.md`.
+
+**Modo:** planejar e implementar.
+
+### Decisões
+| Ponto | Decisão | Motivo |
+|---|---|---|
+| Nome no comentário | "Maria S." (primeiro nome + inicial do último sobrenome) + foto de perfil. Selos: **Autor do relato** e **Prefeitura** (MANAGER/ADMIN) | Responsabilidade com mínima exposição (seção 16.1, escolha do usuário) |
+| Autor que comenta | Ao comentar, o autor se identifica como "Autor do relato". O app avisa antes de enviar | Exposição voluntária; a ocorrência continua sem autor |
+| Comentário | 3 a 500 caracteres, lista plana. Fica ligado ao voto de situação vigente de quem comenta, se o voto tiver sido feito na última hora (selo do voto). Editar só até 15 min (marca "editado"); excluir é lógico ("removido pelo autor"). Sem pontos | Seção 5.2 |
+| Filtro de palavras | Lista curta de ofensas comuns, comparada sem acento; bloqueia o envio com aviso | Seção 5.2; barato e reversível |
+| Denúncia | Alvo: ocorrência ou comentário. Motivos: falsa, duplicada, local errado, inapropriada. Uma por pessoa por alvo; não se denuncia o próprio conteúdo | Seção 5.1 |
+| Ocultação automática | **3 denúncias abertas de pessoas diferentes** → oculto até a revisão. Ocorrência oculta sai da lista e do detalhe público; o autor e a moderação continuam vendo, com aviso. Comentário oculto aparece como "oculto por denúncias, em revisão" | Seção 5.2 |
+| Moderação | `MANAGER` e `ADMIN`. **Procede:** o conteúdo fica oculto de vez e, se for ocorrência, os pontos da criação são revertidos (−10 pendente para o autor e +2 pendentes para quem denunciou). **Não procede:** as denúncias são rejeitadas e o conteúdo volta, se estava oculto por denúncia. O status oficial é mudado pela rota que já existe | Seções 7.2 e 9 |
+| Bloqueio de conta | Só `ADMIN`. A conta bloqueada não entra nem renova a sessão, e não grava nada (403); o que já publicou continua visível | Substitui a "barreira" que se esperava do CPF |
+| "Incorreta" antiga | Migrada para denúncia "falsa" (aberta). A rota antiga de avaliação passa a criar denúncia; "incorreta" do autor na própria ocorrência não faz nada | Seção 11 |
+| Reputação 0–5 (D-024) | Negativos = denúncias "falsa" recebidas que não foram rejeitadas | Mantém o significado |
+
+### Desenho técnico
+**Banco** (`20261209120000_moderation_comments`):
+- enums `ReportTarget`, `ReportReason`, `ReportStatus`, `HiddenReason`;
+- `ContributionType` + `REPORT_UPHELD`, `OCCURRENCE_INVALIDATED`;
+- tabelas `comments` e `content_reports` (única por quem denuncia + alvo);
+- `occurrences.hiddenAt/hiddenReason`, `users.blockedAt`;
+- dados: "incorreta" → denúncias.
+
+**API:**
+- `modules/moderation`: denúncias, ocultação automática, fila e decisões, bloqueio.
+- `modules/community/comments`: criar, editar, excluir; filtro de palavras.
+- Linha do tempo passa a trazer os comentários, com nome de exibição, selos, voto ligado e "meu".
+- Rotas:
+  - `POST /reports` (20/h);
+  - `POST /occurrences/:id/comments` (10/h);
+  - `PATCH /comments/:id`, `DELETE /comments/:id`;
+  - `GET /moderation/queue`, `POST /moderation/decide` (MANAGER/ADMIN);
+  - `POST /moderation/users/:id/block|unblock` (ADMIN).
+- `authenticate` recusa escrita de conta bloqueada; login e renovação também.
+
+**App:**
+- Detalhes:
+  - comentários na linha do tempo (nome, foto, selos, selo do voto, "editado");
+  - caixa de comentário com aviso para o autor;
+  - menu do comentário (editar até 15 min, excluir, denunciar);
+  - "Denunciar ocorrência" para quem não é o autor;
+  - aviso de "oculta por denúncias" para o autor.
+- Nova rota `moderation` (Stack), acessada pelo perfil só por MANAGER/ADMIN:
+  - fila com prévia, contagem por motivo e ações;
+  - para ocorrências, também "Mudar status" e "Bloquear autor" (ADMIN).
+
+### Etapas
+- [x] Schema + migration (com migração das "incorreta")
+- [x] API: denúncias + ocultação, fila e decisões, bloqueio; comentários + filtro; linha do tempo com comentários; filtros de ocultas; rota antiga; reputação e perfil
+- [x] Testes de integração (Fase 2) e ajuste dos antigos
+- [x] App: comentários e denúncia nos detalhes; tela de moderação; entrada no perfil
+- [x] Validação: `tsc`, vitest (API no Docker local e mobile), bundle Android
+- [x] Documentação: D-037, PROJECT_CONTEXT, resultado aqui
+
+### Resultado (2026-12-09)
+**Banco:** `20261209034513_moderation_comments`, aditiva:
+- enums novos e 2 tipos novos no livro-razão;
+- `comments`, `content_reports`, `occurrences.hiddenAt/hiddenReason`, `users.blockedAt`;
+- "incorreta" → denúncia "falsa".
+
+Aplicada no Postgres local.
+
+**API:**
+- `modules/moderation/`: denúncia, ocultação com 3 denúncias, fila, decidir, bloqueio; rotas `/moderation/*`.
+- `modules/community/comments.service.ts`: comentários, "Maria S.", filtro de palavras.
+- Linha do tempo com comentários e "meu".
+- Ocultas fora da lista, do detalhe público, dos votos e das parecidas.
+- `authenticate` recusa escrita de conta bloqueada; login e renovação também.
+- `POST /reports`, `POST /occurrences/:id/comments`, `PATCH`/`DELETE /comments/:id`.
+- Rota antiga: "incorreta" vira denúncia.
+- Reputação e perfil com denúncias.
+
+**App:**
+- `components/OccurrenceDetails.tsx`:
+  - "Histórico e comentários": caixa de comentário com aviso de como o nome aparece (e "autor do relato"), comentários com foto, "Maria S.", selos, selo do voto e "editado";
+  - menu do comentário: editar até 15 min e excluir (para quem escreveu) ou denunciar;
+  - "Denunciar ocorrência";
+  - aviso de ocorrência oculta.
+- Novo `components/OptionSheet.tsx` (o `Alert` do Android aceita só 3 botões).
+- Nova `app/moderation.tsx`: fila, "Procede" / "Não procede", "Mudar status", "Bloquear autor" (ADMIN).
+- Ícone de escudo no perfil para a equipe.
+- O modal de detalhes busca o detalhe quando a ocorrência não está na lista (oculta, vista pelo autor).
+- `lib/community.ts`: "Maria S.", motivos e resumo da fila, com testes.
+
+**Testes:**
+
+| Teste | Resultado |
+|---|---|
+| Suíte da API no Postgres local | **52/52**; 8 novos em `moderation.integration.test.ts`: |
+| | • nome de exibição e filtro de palavras |
+| | • comentário com "Maria S.", selos e selo do voto; editar em 15 min, 403 para outra pessoa e 409 depois do prazo; exclusão lógica |
+| | • ofensa e texto curto recusados |
+| | • 3 denúncias ocultam (o próprio conteúdo dá 409, uma por pessoa); autor e gestor ainda veem; oculta não recebe voto |
+| | • fila só para a equipe; "procede" com livro-razão (−10, +2 × 3, criação revertida); "não procede" restaura; sem denúncia aberta → 409 |
+| | • comentário oculto "em revisão", com o texto visível para quem escreveu |
+| | • bloqueio só por ADMIN: escrita 403, leitura ok, login 403, renovação 401, desbloqueio volta |
+| | • rota antiga: "incorreta" vira denúncia; do autor, nada |
+| Testes antigos ajustados | `profile` ("incorreta" da autora na própria ocorrência não conta mais como realizada: 2 → 1); `occurrence-author` (a "incorreta" virou denúncia guardada) |
+| `npx vitest run apps/mobile/lib` | **38/38** |
+| `tsc --noEmit` | API e mobile OK |
+| `expo export --platform android` | OK (1562 módulos) |
+
+**Não testado (aparelho):**
+- comentar, editar e excluir;
+- folha de denúncia;
+- tela de moderação com a conta `gestor@cidade.plus`/`admin@cidade.plus` do seed local;
+- aviso de oculta.
+
+**Pendências:**
+- testar no aparelho (app de desenvolvimento novo, link de 09/12);
+- commit; deploy da API (o pre-deploy aplica as 2 migrations novas) e novo APK;
+- **na produção, as senhas da equipe são as do arquivo de senhas** (não as do seed local);
+- Fase 2b (foto na atualização de situação) e Fase 3 (pontos visíveis e confiabilidade);
+- painel web quando houver prefeitura.
+
+---
+
+## 2026-12-09 — Fase 3: pontos, níveis, confiabilidade, peso dos votos e notificações
+
+### Pedido (prompt estruturado)
+**Mensagem original:** "ok pode partir para a proxima parte do plano"
+
+**Respostas do usuário:**
+- **Reputação:** trocar a nota 0–5 por faixas de confiabilidade.
+- **Notificações:** dentro do app, sem push.
+- **Antifraude:** peso dos votos + detecção simples + teto diário.
+
+**Papel e objetivo:** atue como engenheiro full-stack e designer de produto. Implemente a Fase 3 (seções 7, 9 e 14 do estudo), na mesma branch:
+- conceder e reverter os pontos do livro-razão;
+- mostrar nível, pontos e faixa de confiabilidade no perfil;
+- usar a confiabilidade no peso dos votos;
+- marcar votos suspeitos;
+- transformar a aba Notificações numa lista real de desfechos.
+
+**Restrições:**
+- migration aditiva;
+- a nota 0–5 continua na API para o app antigo, mas sai da tela;
+- nenhum ranking (seção 7.5: só na Fase 4);
+- o nível nunca cai, exceto por reversão;
+- regras do `AGENTS.md`.
+
+**Modo:** planejar e implementar.
+
+### Regras de concessão (seção 7.2; "consolidação" = decidir os eventos pendentes)
+| Evento (pontos) | Concedido quando | Revertido quando |
+|---|---|---|
+| Criação (10) | a ocorrência ficou **confirmada** (histórico) ou o gestor a moveu para Recebida, Em análise, Em atendimento ou Resolvida | removida pelo autor (sem erro); **inválida** oficial ou denúncia procedente (erro) |
+| "Ainda está aqui" (2) | a ocorrência foi confirmada depois do voto, ou o oficial chegou a Em atendimento/Resolvida | ocorrência inválida ou denúncia procedente (erro) |
+| "Parece resolvido" (3) | oficial **Resolvida**, ou **resolvida pela comunidade há 30 dias sem reabrir** | **reaberta** depois do voto, ou inválida (erro) |
+| Bônus de cobertura (+3) | junto com o voto ligado | junto com o voto ligado |
+| Denúncia procedente (+2) / Ocorrência invalidada (−10) | na decisão da moderação (já concedidos) | — |
+
+- **Voto suspeito:** fica pendente (retido) até a revisão.
+- **Teto:** 30 pontos por dia (fuso de São Paulo) vindos de votos e bônus. O que passar é concedido com o valor reduzido, e o motivo é registrado.
+- **Pontos** = soma dos concedidos.
+- **Nível:** calculado só pelos pontos **positivos** concedidos, para não cair por penalidade; cai só se algo positivo for revertido. Tabela 7.4:
+  - Morador atento 0;
+  - Observador 20;
+  - Colaborador 60;
+  - Guardião do bairro 150;
+  - Referência local 400;
+  - Agente da cidade 1.000.
+- **Confiabilidade** = (acertos + 2) ÷ (decididos + 4):
+  - **acertos:** criação, votos e denúncias concedidos;
+  - **erros:** reversões por erro e denúncia rejeitada (vale 0,5); remoção pelo autor e o teto não contam.
+- **Faixas:**
+  - **Nova:** < 5 decididos;
+  - **Confiável:** ≥ 5 e ≥ 0,6;
+  - **Muito confiável:** ≥ 20 e ≥ 0,8;
+  - **Em formação:** o resto, inclusive < 0,35, que é uso só interno.
+- **Peso do voto** = 0,5 + confiabilidade (de 0,5 a 1,5).
+  - A proporção de 75% e a maioria usam o peso.
+  - Os mínimos (2 confirmações, 3 resoluções) continuam contando **pessoas**.
+- **Detecção simples** (marca `suspicious`, que não conta e retém os pontos):
+  - (a) 3 ou mais contas com menos de 7 dias votando o mesmo na mesma ocorrência em 15 min;
+  - (b) a mesma pessoa com 5 ou mais votos em 10 min em ocorrências a menos de 500 m umas das outras.
+- **Fora desta etapa:** benefícios de "muito confiável" (quarentena de 4 dias, ocultação com 2 denúncias), revisão manual de votos suspeitos e ranking.
+
+### Notificações (dentro do app)
+Tabela `notifications`:
+- tipo, título, texto, ocorrência ligada, pontos, lida em.
+
+Geradas:
+- mudança de estado comunitário da ocorrência (para o autor: confirmada, pode estar resolvida, resolvida pela comunidade, reaberta);
+- mudança de status oficial (autor);
+- comentário novo na sua ocorrência;
+- decisão da moderação sobre o seu conteúdo;
+- pontos concedidos ou revertidos (agrupados por consolidação);
+- subida de nível.
+
+A consolidação roda ao abrir o perfil ou as notificações, sem agendador. A aba mostra a lista, o contador de não lidas e "marcar tudo como lido".
+
+### Desenho técnico
+- **Banco** (`gamification_points`):
+  - `contribution_events.decisionReason`;
+  - enum e tabela `notifications`.
+- **API:**
+  - `modules/gamification`: consolidação, pontos e nível, confiabilidade e pesos, notificações;
+  - motor de estado com peso;
+  - detecção no voto;
+  - notificações nos pontos de origem;
+  - `GET /me/profile` com `gamification`;
+  - `GET /me/notifications`, `POST /me/notifications/read`.
+- **App:**
+  - **perfil:** o indicador "Reputação" vira "Nível"; cartão com o nome do nível, pontos, barra até o próximo e a faixa de confiabilidade;
+  - **aba Notificações:** lista real, com o número de não lidas no ícone da barra.
+
+### Etapas
+- [x] Migration
+- [x] API: consolidação, confiabilidade e peso, detecção, notificações, perfil, rotas
+- [x] Testes (unidade e integração) e ajustes
+- [x] App: perfil, notificações, contador
+- [x] Validação: `tsc`, vitest (API local e mobile), bundle
+- [x] Documentação: D-038, PROJECT_CONTEXT, resultado
+
+### Resultado (2026-12-09)
+**Banco:** `20261209042939_gamification_points` (aditiva: `decisionReason`, enum e tabela `notifications`), aplicada no Postgres local.
+
+**API:**
+- `modules/gamification/rules.ts` (puro): níveis, confiabilidade, peso, teto, dia de São Paulo.
+- `modules/gamification/gamification.service.ts`: consolidação, confiabilidade em lote, notificações, resumo do perfil e rotas de notificação.
+- Motor de estado com peso.
+- Detecção no voto, com o autor fora da regra de contas novas.
+- Notificações em: mudança de estado, status oficial, comentário e moderação (que concede +2 e −10 já decididos e reverte a criação com `INVALIDATED`).
+- Remoção pelo autor marcada `REMOVED_BY_AUTHOR`.
+- `GET /me/profile` com `gamification`.
+
+**App:**
+- **Perfil:** "Pontos" no lugar de "Reputação" + cartão com nível, barra até o próximo, faixa de confiabilidade e pontos aguardando.
+- **Aba Notificações real:** ícones por tipo, pontos (+/−), não lidas em destaque, "Marcar tudo como lido"; tocar abre a ocorrência.
+- **Número de não lidas** no ícone da barra (atualiza a cada minuto).
+- `lib/gamification.ts` com testes.
+
+**Testes:**
+
+| Teste | Resultado |
+|---|---|
+| Suíte da API no Postgres local | **65/65** |
+| | • `gamification-rules.test.ts` (5) |
+| | • `gamification.integration.test.ts` (8): confirmação concede +10/+2 com avisos e leitura; status oficial concede e avisa; "resolvido" só 30 dias depois e reaberta reverte; teto de 30/dia; novo nível com aviso e nível que não cai por penalidade; faixas e peso (veterana impede a resolução que uma pessoa nova não impede); 3 contas novas → suspeitas, sem contar e com pontos retidos; aviso de comentário com "Lucas S." |
+| Ajuste | Os testes da Fase 1 passaram a usar contas de 10 dias: com 2 dias, 3 votantes juntos caem, corretamente, na regra de contas novas |
+| `npx vitest run apps/mobile/lib` | **41/41** |
+| `tsc --noEmit` | API e mobile OK |
+| `expo export --platform android` | OK (1563 módulos) |
+
+**Não testado (aparelho):**
+- cartão de nível;
+- aba de notificações e número no ícone;
+- fluxo completo de ganhar pontos com contas diferentes.
+
+**Pendências:**
+- testar no aparelho;
+- commit, deploy (3 migrations novas na produção) e APK novo;
+- **Fase 4** (conquistas, bônus de cobertura no mapa, destaques mensais por bairro de residência, opcionais);
+- benefícios de "muito confiável";
+- revisão manual de votos suspeitos na moderação;
+- push.
+

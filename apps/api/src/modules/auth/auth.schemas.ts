@@ -5,10 +5,11 @@ export const registerBodySchema = z.object({
   name: z.string().trim().min(2).max(120),
   email: z.string().trim().email().transform((value) => value.toLowerCase()),
   password: z.string().min(8).max(72),
-  cpf: z
-    .string()
-    .transform(onlyDigits)
-    .refine((value) => value.length === 11, "CPF deve ter 11 dígitos"),
+  /**
+   * D-035: o CPF não é mais pedido. Aceito (e ignorado) só para o app antigo, que ainda envia;
+   * nunca é gravado.
+   */
+  cpf: z.string().optional(),
   cep: z
     .string()
     .transform(onlyDigits)

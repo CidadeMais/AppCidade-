@@ -1,13 +1,14 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
 import { useCallback, useState } from "react";
-import { StyleSheet } from "react-native";
+import { Alert, Platform, StyleSheet } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useTabBarSpace } from "../../components/AppTabBar";
 import { OccurrenceForm, type OccurrenceFormValues } from "../../components/OccurrenceForm";
 import { SuccessPopup } from "../../components/SuccessPopup";
 import { profileKey } from "../../hooks/use-profile";
 import { api, apiUploadImage } from "../../lib/api";
+import type { SimilarOccurrence } from "../../lib/types";
 import { colors } from "../../theme";
 
 /**
@@ -23,7 +24,41 @@ export default function CreateScreen() {
   // Trocar a key remonta o formulário vazio depois de enviar.
   const [formKey, setFormKey] = useState(0);
 
+  /**
+   * Aviso de duplicata (D-036): ocorrência aberta da mesma categoria a menos de 50 m. O usuário
+   * escolhe ver a existente (e confirmar lá) ou registrar mesmo assim. Falha de rede aqui não
+   * impede o envio.
+   */
+  async function checkSimilar(values: OccurrenceFormValues): Promise<"create" | "stop"> {
+    let similar: SimilarOccurrence[] = [];
+    try {
+      const query = `latitude=${values.coords.latitude}&longitude=${values.coords.longitude}&categoryId=${values.categoryId}`;
+      similar = await api<SimilarOccurrence[]>(`/occurrences/similar?${query}`);
+    } catch {
+      return "create";
+    }
+    const match = similar[0];
+    if (!match) return "create";
+    const message = `Há uma ocorrência parecida a ${match.distanceMeters} m: “${match.title}”. Se for a mesma, confirme por lá em vez de registrar de novo.`;
+    if (Platform.OS === "web") {
+      return globalThis.confirm?.(`${message}\n\nRegistrar mesmo assim?`) ? "create" : "stop";
+    }
+    const choice = await new Promise<"create" | "view" | "cancel">((resolve) => {
+      Alert.alert("É a mesma ocorrência?", message, [
+        { text: "Ver a existente", onPress: () => resolve("view") },
+        { text: "Registrar mesmo assim", onPress: () => resolve("create") },
+        { text: "Cancelar", style: "cancel", onPress: () => resolve("cancel") },
+      ]);
+    });
+    if (choice === "view") {
+      router.replace({ pathname: "/", params: { focus: match.id, focusKey: String(Date.now()) } });
+    }
+    return choice === "create" ? "create" : "stop";
+  }
+
   async function submit(values: OccurrenceFormValues) {
+    if ((await checkSimilar(values)) === "stop") return;
+
     const media = await apiUploadImage({
       uri: values.photo.uri,
       name: "ocorrencia.jpg",

@@ -197,17 +197,22 @@ describe("fundação Cidade+", () => {
     expect(publicItem.body.thumbnailUrl).toBeTruthy();
     expect(publicItem.body.description).toBeTruthy();
 
-    const firstVote = await request("POST", `/occurrences/${occurrenceId}/evaluations`, {
+    // Rota antiga de avaliação (app que não atualizou), traduzida para o modelo novo (D-036).
+    // Quem vota aqui é o próprio autor: apoio na própria ocorrência é recusado; o "persiste"
+    // vira um voto "ainda está aqui", registrado mas sem contar como confirmação.
+    const ownSupport = await request("POST", `/occurrences/${occurrenceId}/evaluations`, {
       token,
       body: { type: "UTIL" },
     });
-    expect(firstVote.status).toBe(200);
+    expect(ownSupport.status).toBe(409);
 
-    const secondVote = await request("POST", `/occurrences/${occurrenceId}/evaluations`, {
+    const ownStillThere = await request("POST", `/occurrences/${occurrenceId}/evaluations`, {
       token,
       body: { type: "PERSISTE" },
     });
-    expect(secondVote.status).toBe(409);
+    expect(ownStillThere.status).toBe(200);
+    const afterVote = await request("GET", `/occurrences/${occurrenceId}`);
+    expect((afterVote.body.community as { confirmations: number }).confirmations).toBe(0);
   });
 
   it("cria ocorrência em qualquer local (regra de bairro desativada, D-018) e a recupera", async () => {

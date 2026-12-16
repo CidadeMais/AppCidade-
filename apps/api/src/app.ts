@@ -8,16 +8,26 @@ import { env } from "./config/env.js";
 import { prisma } from "./lib/prisma.js";
 import { authRoutes } from "./modules/auth/auth.routes.js";
 import { categoryRoutes } from "./modules/categories/category.routes.js";
+import { moderationRoutes } from "./modules/moderation/moderation.routes.js";
 import { occurrenceRoutes } from "./modules/occurrences/occurrence.routes.js";
 import { uploadRoutes } from "./modules/uploads/upload.routes.js";
 import { profileRoutes } from "./modules/users/profile.routes.js";
+import { registerRateLimit } from "./plugins/rate-limit.js";
 import { localUploadDir } from "./services/upload.js";
 import { HttpError } from "./utils/http-error.js";
 
-export async function buildApp() {
+export async function buildApp(options: { rateLimit?: boolean } = {}) {
   const app = Fastify({
     logger: env.NODE_ENV !== "test",
+    // Atrás do proxy do Railway: o IP real vem do X-Forwarded-For (limite por IP, D-036).
+    trustProxy: env.NODE_ENV === "production",
   });
+
+  const rateLimit =
+    options.rateLimit ?? (env.RATE_LIMIT_ENABLED ? env.RATE_LIMIT_ENABLED === "true" : env.NODE_ENV !== "test");
+  if (rateLimit) {
+    registerRateLimit(app, { globalMax: 300, globalWindow: "1 minute" });
+  }
 
   await mkdir(localUploadDir, { recursive: true });
 
@@ -85,6 +95,7 @@ export async function buildApp() {
   await app.register(occurrenceRoutes);
   await app.register(uploadRoutes);
   await app.register(profileRoutes);
+  await app.register(moderationRoutes);
 
   return app;
 }

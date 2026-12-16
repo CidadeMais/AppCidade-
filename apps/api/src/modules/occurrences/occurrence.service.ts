@@ -1,8 +1,17 @@
-import { Prisma, type OccurrenceStatus } from "@prisma/client";
+import type { OccurrenceStatus, Role } from "@prisma/client";
 import { env } from "../../config/env.js";
 import { prisma } from "../../lib/prisma.js";
 import { HttpError } from "../../utils/http-error.js";
 import { deleteStoredImage } from "../../services/upload.js";
+import { createReport, isStaff } from "../moderation/moderation.service.js";
+import { notify, STATUS_LABEL } from "../gamification/gamification.service.js";
+import {
+  castSituationVote,
+  recordContribution,
+  reverseOccurrenceContributions,
+  setSupport,
+  viewerCommunity,
+} from "../community/community.service.js";
 import { assertPointInUserNeighborhood } from "../geo/geofencing.js";
 import { toAdminOccurrence, toPublicOccurrence } from "./occurrence.dto.js";
 import type {
@@ -18,7 +27,8 @@ export const occurrencePublicInclude = {
   category: { select: { id: true, name: true } },
   subcategory: { select: { id: true, name: true } },
   media: { orderBy: { createdAt: "asc" as const } },
-  evaluations: { select: { type: true } },
+  // Só as "incorreta" antigas: "útil" e "persiste" viraram apoio e voto de situação (D-036).
+  evaluations: { where: { type: "INCORRETA" as const }, select: { type: true } },
 };
 
 /** Ocorrências não removidas pelo autor (D-032). Toda consulta do app filtra por isto. */
@@ -130,6 +140,9 @@ export async function createOccurrence(
       },
     });
 
+    // Livro-razão (D-036): pontos pendentes até a validação (Fase 3 concede).
+    await recordContribution(tx, { userId, type: "OCCURRENCE_CREATED", refType: "OCCURRENCE", refId: created.id });
+
     return created;
   });
 
@@ -138,7 +151,8 @@ export async function createOccurrence(
 
 export async function listPublicOccurrences() {
   const occurrences = await prisma.occurrence.findMany({
-    where: activeOccurrence,
+    // Ocultas por denúncia/moderação (D-037) saem do mapa e das listas públicas.
+    where: { ...activeOccurrence, hiddenAt: null },
     orderBy: { createdAt: "desc" },
     include: occurrencePublicInclude,
   });
@@ -150,20 +164,27 @@ export async function listPublicOccurrences() {
  * Detalhe público. Com login (`viewerId`), diz se quem vê é o autor e se ainda pode editar
  * ou remover (D-032) — sem expor quem é o autor para os outros.
  */
-export async function getPublicOccurrence(id: string, viewerId?: string | null) {
+export async function getPublicOccurrence(
+  id: string,
+  viewerId?: string | null,
+  viewerRole?: Role | null,
+) {
   const occurrence = await prisma.occurrence.findFirst({
     where: { id, ...activeOccurrence },
     include: occurrencePublicInclude,
   });
 
-  if (!occurrence) {
+  // Oculta (D-037): só o autor e a moderação veem; para os outros, não existe.
+  if (!occurrence || (occurrence.hiddenAt && occurrence.userId !== viewerId && !isStaff(viewerRole))) {
     throw new HttpError(404, "Ocorrência não encontrada.");
   }
 
   const isAuthor = Boolean(viewerId) && occurrence.userId === viewerId;
+  // Com login: o voto de situação e o apoio de quem vê (D-036; corrige o 409 ao reabrir).
+  const community = viewerId ? await viewerCommunity(viewerId, id) : { myVote: null, supported: false };
   return {
     ...toPublicOccurrence({ occurrence }),
-    viewer: { isAuthor, canEdit: isAuthor && canAuthorEdit(occurrence.status) },
+    viewer: { isAuthor, canEdit: isAuthor && canAuthorEdit(occurrence.status), ...community },
   };
 }
 
@@ -281,6 +302,8 @@ export async function removeOwnOccurrence(userId: string, occurrenceId: string) 
       throw new HttpError(409, NOT_EDITABLE_MESSAGE);
     }
     await tx.occurrenceMedia.deleteMany({ where: { occurrenceId } });
+    // Pontos pendentes da criação deixam de valer (D-036).
+    await reverseOccurrenceContributions(tx, occurrenceId);
   });
 
   await Promise.all(current.media.map((item) => deleteStoredImage(item.publicId)));
@@ -312,6 +335,11 @@ export async function getAdminOccurrence(id: string) {
   return toAdminOccurrence({ occurrence });
 }
 
+/**
+ * Rota antiga de avaliação, mantida para o app que ainda não atualizou (D-036): "útil" vira
+ * apoio, "persiste" vira voto "ainda está aqui" e só "incorreta" continua em `evaluations`
+ * (até a denúncia, Fase 2).
+ */
 export async function evaluateOccurrence(
   userId: string,
   occurrenceId: string,
@@ -325,26 +353,21 @@ export async function evaluateOccurrence(
     throw new HttpError(404, "Ocorrência não encontrada.");
   }
 
-  try {
-    const evaluation = await prisma.evaluation.create({
-      data: {
-        userId,
-        occurrenceId,
-        type: input.type,
-      },
-    });
-
-    return evaluation;
-  } catch (error) {
-    if (
-      error instanceof Prisma.PrismaClientKnownRequestError &&
-      error.code === "P2002"
-    ) {
-      throw new HttpError(409, "Você já avaliou esta ocorrência.");
-    }
-
-    throw error;
+  if (input.type === "UTIL") {
+    await setSupport(userId, occurrenceId, true);
+    return { occurrenceId, type: input.type };
   }
+  if (input.type === "PERSISTE") {
+    await castSituationVote(userId, occurrenceId, { kind: "STILL_THERE" });
+    return { occurrenceId, type: input.type };
+  }
+  // "Incorreta" vira denúncia "falsa" (D-037). Do autor na própria ocorrência, não faz nada.
+  if (occurrence.userId === userId) {
+    return { occurrenceId, type: input.type };
+  }
+  await createReport(userId, { targetType: "OCCURRENCE", targetId: occurrenceId, reason: "FALSE" });
+  return { occurrenceId, type: input.type };
+
 }
 
 export async function updateOccurrenceStatus(
@@ -386,6 +409,17 @@ export async function updateOccurrenceStatus(
       },
     },
   });
+
+  // Aviso ao autor quando a prefeitura muda o status oficial (D-038).
+  if (occurrence.status !== input.status) {
+    await notify(prisma, {
+      userId: updated.userId,
+      type: "OFFICIAL_STATUS",
+      title: "A prefeitura atualizou sua ocorrência",
+      body: `“${updated.title}” agora está ${STATUS_LABEL[input.status].toLowerCase()}.`,
+      occurrenceId: updated.id,
+    });
+  }
 
   return toAdminOccurrence({ occurrence: updated });
 }

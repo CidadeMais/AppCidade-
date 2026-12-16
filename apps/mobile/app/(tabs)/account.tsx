@@ -17,7 +17,8 @@ import { OccurrenceListRow } from "../../components/OccurrenceListRow";
 import { UserAvatar } from "../../components/UserAvatar";
 import { PROFILE_RECENT_LIMIT, useMoreMyOccurrences, useMyProfile } from "../../hooks/use-profile";
 import { formatMemberSince } from "../../lib/format";
-import type { MyProfile } from "../../lib/types";
+import { nextLevelText, pendingText, TRUST_VISUAL } from "../../lib/gamification";
+import type { Gamification, MyProfile } from "../../lib/types";
 import { useAuthStore } from "../../store/auth";
 import { colors, type } from "../../theme";
 
@@ -68,6 +69,18 @@ export default function AccountScreen() {
   const header = (
     <View>
       <View style={styles.topBar}>
+        {/* Moderação (D-037): só para a equipe (gestor/admin). */}
+        {user?.role === "MANAGER" || user?.role === "ADMIN" ? (
+          <Pressable
+            onPress={() => router.push("/moderation")}
+            hitSlop={12}
+            accessibilityRole="button"
+            accessibilityLabel="Moderação"
+            style={({ pressed }) => [styles.gear, pressed && styles.pressed]}
+          >
+            <Ionicons name="shield-checkmark-outline" size={24} color={colors.text} />
+          </Pressable>
+        ) : null}
         <Pressable
           onPress={() => router.push("/settings")}
           hitSlop={12}
@@ -93,6 +106,7 @@ export default function AccountScreen() {
       </View>
 
       <Stats profile={profile} loading={profileQuery.isLoading} />
+      {profile?.gamification ? <LevelCard g={profile.gamification} /> : null}
 
       {staleError ? (
         <View style={styles.notice}>
@@ -193,23 +207,47 @@ export default function AccountScreen() {
 /** Figma: 3 colunas — número 18 bold + rótulo 12 semibold; reputação em verde. */
 function Stats({ profile, loading }: { profile: MyProfile | undefined; loading: boolean }) {
   const stats = profile?.stats;
-  const score = stats?.reputation.score;
+  const g = profile?.gamification;
+  // D-038: a nota 0–5 (D-024) saiu da tela; no lugar, os pontos (nível e confiabilidade no cartão).
   return (
     <View style={styles.stats}>
       <Stat label="Ocorrências" value={stats ? String(stats.occurrences) : null} loading={loading} />
       <Stat label="Avaliações" value={stats ? String(stats.evaluationsGiven) : null} loading={loading} />
       <Stat
-        label="Reputação"
-        value={stats ? (score === null || score === undefined ? null : score.toFixed(1)) : null}
-        emptyText={stats ? "Sem avaliações" : undefined}
+        label="Pontos"
+        value={g ? String(g.points) : null}
         highlight
         loading={loading}
-        accessibilityHint={
-          stats && score !== null && score !== undefined
-            ? `${score.toFixed(1)} de ${stats.reputation.scale}, com base em ${stats.reputation.received} avaliações recebidas`
-            : undefined
-        }
+        accessibilityHint={g ? `Nível ${g.level.number}, ${g.level.name}` : undefined}
       />
+    </View>
+  );
+}
+
+/** Nível, progresso até o próximo e faixa de confiabilidade (D-038). Sem ranking. */
+function LevelCard({ g }: { g: Gamification }) {
+  const trust = TRUST_VISUAL[g.trust.tier];
+  const pending = pendingText(g);
+  return (
+    <View style={styles.levelCard} accessible accessibilityLabel={`Nível ${g.level.number}, ${g.level.name}. ${nextLevelText(g)}. Confiabilidade: ${g.trust.label}.`}>
+      <View style={styles.levelTop}>
+        <View style={styles.levelBadge}>
+          <Text style={styles.levelNumber}>{g.level.number}</Text>
+        </View>
+        <View style={styles.levelText}>
+          <Text style={styles.levelName}>{g.level.name}</Text>
+          <Text style={styles.levelNext}>{nextLevelText(g)}</Text>
+        </View>
+      </View>
+      <View style={styles.progressTrack}>
+        <View style={[styles.progressFill, { width: `${Math.round(g.level.progress * 100)}%` }]} />
+      </View>
+      <View style={styles.trustRow}>
+        <Ionicons name={trust.icon as keyof typeof Ionicons.glyphMap} size={16} color={colors.primary} />
+        <Text style={styles.trustLabel}>Confiabilidade: {g.trust.label}</Text>
+      </View>
+      <Text style={styles.trustHint}>{trust.hint}</Text>
+      {pending ? <Text style={styles.trustHint}>{pending}</Text> : null}
     </View>
   );
 }
@@ -255,10 +293,77 @@ const styles = StyleSheet.create({
   content: {
     paddingHorizontal: 11,
   },
+  levelCard: {
+    marginHorizontal: 26,
+    marginTop: 16,
+    padding: 14,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: colors.inputBorder,
+    backgroundColor: colors.background,
+    gap: 8,
+  },
+  levelTop: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+  },
+  levelBadge: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: colors.primary,
+  },
+  levelNumber: {
+    color: colors.onPrimary,
+    fontSize: 18,
+    fontWeight: "800",
+  },
+  levelText: {
+    flex: 1,
+  },
+  levelName: {
+    ...type.section,
+  },
+  levelNext: {
+    ...type.small,
+    color: colors.muted,
+    marginTop: 2,
+  },
+  progressTrack: {
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: colors.progressIdle,
+    overflow: "hidden",
+  },
+  progressFill: {
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: colors.primary,
+  },
+  trustRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    marginTop: 2,
+  },
+  trustLabel: {
+    color: colors.text,
+    fontSize: 14,
+    fontWeight: "600",
+  },
+  trustHint: {
+    ...type.small,
+    color: colors.muted,
+  },
   topBar: {
     height: 44,
-    alignItems: "flex-end",
-    justifyContent: "center",
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "flex-end",
+    gap: 16,
     paddingRight: 15,
   },
   gear: {

@@ -35,6 +35,11 @@ const envSchema = z.object({
    * apagado a cada deploy. Só use "true" com disco persistente (VPS ou volume). Plano
    * hospedagem-e-deploy.
    */
+  /**
+   * Limite de requisições (D-036). Padrão: ligado, exceto nos testes (que criam muitas contas
+   * do mesmo IP); o teste próprio liga com `buildApp({ rateLimit: true })`.
+   */
+  RATE_LIMIT_ENABLED: z.enum(["true", "false"]).optional(),
   UPLOADS_LOCAL_IN_PRODUCTION: z
     .enum(["true", "false"])
     .default("false")

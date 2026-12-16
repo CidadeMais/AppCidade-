@@ -1,41 +1,66 @@
 import type { EvaluationType, Occurrence, OccurrenceMedia } from "@prisma/client";
+import { COMMUNITY_RULES, effectiveState, isOfficialFinal } from "../community/community-state.js";
 
 type VoteCount = Record<EvaluationType, number> & { total: number };
 
-const emptyVotes = (): VoteCount => ({
-  UTIL: 0,
-  PERSISTE: 0,
-  INCORRETA: 0,
-  total: 0,
-});
+/**
+ * Situação na comunidade (D-036), separada do status oficial. `state` já considera a
+ * quarentena vencida; `stale` = sem atividade de situação há 60 dias (só exibição).
+ */
+export function communityView(occurrence: Occurrence, now = new Date()) {
+  const effective = effectiveState({ state: occurrence.communityState, stateAt: occurrence.communityStateAt }, now);
+  const lastActivity = occurrence.lastSituationAt ?? occurrence.createdAt;
+  const frozen = isOfficialFinal(occurrence.status);
+  return {
+    state: effective.state,
+    since: effective.stateAt,
+    /** Pessoas (sem o autor) que confirmaram "ainda está aqui" nos últimos 30 dias. */
+    confirmations: occurrence.stillThereCount,
+    /** Pessoas que indicaram "parece resolvido" nos últimos 30 dias. */
+    resolvedVotes: occurrence.resolvedCount,
+    supports: occurrence.supportCount,
+    lastActivityAt: occurrence.lastSituationAt,
+    /** Votação de situação fechada (status oficial encerrado). */
+    frozen,
+    stale: !frozen && now.getTime() - lastActivity.getTime() >= COMMUNITY_RULES.staleAfterMs,
+  };
+}
 
 export function toPublicOccurrence(input: {
   occurrence: Occurrence & {
     category: { id: string; name: string };
     subcategory: { id: string; name: string } | null;
     media: OccurrenceMedia[];
+    /** Só as avaliações "incorreta" antigas (as demais foram migradas, D-036). */
     evaluations: { type: EvaluationType }[];
   };
 }) {
-  const votes = emptyVotes();
-  for (const vote of input.occurrence.evaluations) {
-    votes[vote.type] += 1;
-    votes.total += 1;
-  }
+  const { occurrence } = input;
+  // Contagens no formato antigo, para o app que ainda não atualizou (D-036).
+  const incorrect = occurrence.evaluations.filter((e) => e.type === "INCORRETA").length;
+  const votes: VoteCount = {
+    UTIL: occurrence.supportCount,
+    PERSISTE: occurrence.stillThereCount,
+    INCORRETA: incorrect,
+    total: occurrence.supportCount + occurrence.stillThereCount + incorrect,
+  };
 
   return {
-    id: input.occurrence.id,
-    title: input.occurrence.title,
-    description: input.occurrence.description,
-    status: input.occurrence.status,
-    category: input.occurrence.category,
+    id: occurrence.id,
+    title: occurrence.title,
+    description: occurrence.description,
+    status: occurrence.status,
+    category: occurrence.category,
     // null em ocorrências anteriores às subcategorias (D-022) e na categoria "Outros".
-    subcategory: input.occurrence.subcategory,
-    latitude: Number(input.occurrence.latitude),
-    longitude: Number(input.occurrence.longitude),
-    thumbnailUrl: input.occurrence.media[0]?.thumbnailUrl ?? null,
+    subcategory: occurrence.subcategory,
+    latitude: Number(occurrence.latitude),
+    longitude: Number(occurrence.longitude),
+    thumbnailUrl: occurrence.media[0]?.thumbnailUrl ?? null,
     votes,
-    createdAt: input.occurrence.createdAt,
+    community: communityView(occurrence),
+    /** Oculta por denúncias/moderação (D-037): só o autor e a moderação chegam a ver. */
+    hidden: Boolean(occurrence.hiddenAt),
+    createdAt: occurrence.createdAt,
   };
 }
 
@@ -49,7 +74,8 @@ export function toAdminOccurrence(input: {
       id: string;
       name: string;
       email: string;
-      cpf: string;
+      /** null em contas criadas depois da D-035 (cadastro sem CPF). */
+      cpf: string | null;
       cep: string;
       neighborhood: string;
     };

@@ -1,7 +1,7 @@
 import { Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import CloseIcon from "../assets/figma/map-search-clear.svg";
-import { useOccurrences } from "../hooks/use-feed";
+import { useOccurrence, useOccurrences } from "../hooks/use-feed";
 import type { LatLng } from "../lib/geo";
 import { colors } from "../theme";
 import { OccurrenceDetails } from "./OccurrenceDetails";
@@ -26,8 +26,11 @@ export function OccurrenceDetailsModal({
   onShowOnMap,
 }: OccurrenceDetailsModalProps) {
   const occurrencesQuery = useOccurrences();
+  // Fora da lista pública (ex.: oculta por denúncias, vista pelo autor no perfil — D-037), usa o
+  // detalhe com login.
+  const detailQuery = useOccurrence(occurrenceId ?? "");
   const occurrence = occurrenceId
-    ? occurrencesQuery.data?.find((item) => item.id === occurrenceId) ?? null
+    ? (occurrencesQuery.data?.find((item) => item.id === occurrenceId) ?? detailQuery.data ?? null)
     : null;
 
   return (

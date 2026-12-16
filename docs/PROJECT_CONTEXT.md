@@ -1,6 +1,6 @@
 ---
 tipo: contexto-essencial
-atualizado: 2026-11-14
+atualizado: 2026-11-23
 fonte: código em AppCidade- (commit 4f86468) + README + plans/
 ---
 
@@ -19,15 +19,19 @@ fonte: código em AppCidade- (commit 4f86468) + README + plans/
 
 ## 2. Regras de negócio fundamentais
 
-1. O cidadão informa o **CEP residencial** no cadastro; o **backend** resolve o bairro. O cliente nunca envia o bairro.
-2. ~~Ocorrências só dentro do polígono do bairro residencial~~ → **desativada temporariamente** ([[DECISIONS]] D-018): ocorrências podem ser criadas em **qualquer local**. A regra continua no código, atrás da flag `OCCURRENCE_GEOFENCE_ENABLED` (padrão `false`). Lat/lng sempre validadas no schema (±90/±180).
+1. **Cadastro pelo CEP** (D-035): nome, e-mail, senha e **CEP residencial**; o **backend** resolve o bairro (mostrado no perfil e copiado no livro-razão para agrupar pontos por bairro, D-036). O cliente nunca envia o bairro. **O CPF não é pedido nem gravado.**
+2. **Ocorrências podem ser criadas em qualquer local** ([[DECISIONS]] D-034, por orientação do professor orientador; antes, temporário em D-018). A antiga restrição ao bairro residencial **saiu das regras de negócio**; o código de geofence fica como recurso desligado, atrás da flag `OCCURRENCE_GEOFENCE_ENABLED` (padrão `false`), e não deve ser religado sem nova decisão. Lat/lng sempre validadas no schema (±90/±180).
 3. **Foto obrigatória** (pelo menos 1). A URL original é protegida; o público só vê `thumbnailUrl`.
-4. Os endpoints públicos **nunca** retornam CPF, e-mail, `passwordHash`, autor nem imagem original.
+4. Os endpoints públicos **nunca** retornam CPF, e-mail, `passwordHash`, autor nem imagem original. **Exceção:** nos comentários, quem escreve aparece como "Maria S." + foto (D-037).
 5. Papéis: `CITIZEN`, `MANAGER`, `ADMIN`. O cadastro público cria apenas `CITIZEN`.
 6. Descrição com no máximo 500 caracteres; título entre 3 e 200.
 7. **7 status:** `REPORTADA → RECEBIDA → EM_ANALISE → EM_ATENDIMENTO → RESOLVIDA | ARQUIVADA | INVALIDA`. Toda troca gera `OccurrenceStatusHistory`. No app, as cores seguem os 4 estados do Figma (Em análise, Em andamento, Resolvido, Negado; `theme.ts → statusVisual`); o rótulo mostrado é o status real.
-8. Avaliação comunitária `UTIL | PERSISTE | INCORRETA`: **1 voto por usuário por ocorrência** (o segundo voto retorna 409).
-   **Reputação provisória (D-024):** 5 × (UTIL+PERSISTE) ÷ avaliações **recebidas** (sem o voto do próprio autor), 1 casa; sem avaliações → "Sem avaliações". Calculada só no backend (`modules/users/reputation.ts`).
+8. **Validação comunitária em duas camadas (D-036):**
+   - o status oficial é só do gestor;
+   - a comunidade gera um **estado comunitário** separado, a partir de votos de situação ("ainda está aqui" / "parece resolvido"): histórico, mudança a cada 24 h, janela de 30 dias, conta com 24 h, ≥ 3 pessoas e 75% para resolver, quarentena de 7 dias e reabertura;
+   - "também me afeta" é apoio, separado;
+   - "incorreta" ainda está nas avaliações antigas, até a denúncia (Fase 2).
+   **Reputação provisória (D-024; desde a D-036, UTIL = apoios e PERSISTE = "ainda está aqui" vigentes):** 5 × (UTIL+PERSISTE) ÷ avaliações **recebidas** (sem o voto do próprio autor), 1 casa; sem avaliações → "Sem avaliações". Calculada só no backend (`modules/users/reputation.ts`).
 9. Coordenadas `Decimal(9,6)`; no PostGIS a ordem é **longitude, latitude**.
 10. **Categorias (D-019):** Infraestrutura, Limpeza, Segurança, Trânsito, Outros. **Subcategorias (D-022):** as opções do Figma, obrigatórias quando a categoria as tem (a categoria "Outros" não tem). Ocorrências antigas ficam sem subcategoria.
 
@@ -86,10 +90,16 @@ AppCidade-/
 | PATCH | `/me` (`name`, `cep`) · PUT/DELETE `/me/avatar` | autenticado (só o próprio usuário) |
 | GET | `/manager/health` · `/admin/health` | MANAGER+ · ADMIN |
 | GET | `/categories` | público (com `subcategories[]`) |
-| GET | `/occurrences` · `/occurrences/:id` | público (DTO sem dados pessoais; o detalhe com login traz `viewer: { isAuthor, canEdit }`, D-032). Removidas não aparecem |
+| GET | `/occurrences` · `/occurrences/:id` | público (DTO sem dados pessoais; com `community` = estado comunitário; o detalhe com login traz `viewer: { isAuthor, canEdit, myVote, supported }`, D-032/D-036). Removidas não aparecem |
+| GET | `/occurrences/:id/timeline` · `/occurrences/similar?latitude&longitude&categoryId` | público (histórico sem identificar ninguém · parecidas a < 50 m, D-036) |
+| PUT | `/occurrences/:id/situation` (`kind`, posição opcional → só faixa de distância) · PUT/DELETE `/occurrences/:id/support` | autenticado, 30/h (D-036) |
+| POST · PATCH · DELETE | `/occurrences/:id/comments` (10/h) · `/comments/:id` (editar até 15 min · excluir lógico) | autenticado (D-037) |
+| POST | `/reports` (ocorrência ou comentário; 3 pessoas ocultam até a revisão) | autenticado, 20/h (D-037) |
+| GET · POST | `/moderation/queue` · `/moderation/decide` · `/moderation/users/:id/block\|unblock` | MANAGER/ADMIN · bloqueio só ADMIN (D-037) |
+| GET · POST | `/me/notifications?skip&take` · `/me/notifications/unread` · `/me/notifications/read` (`ids?`) | autenticado; consolidam os pontos antes (D-038) |
 | POST | `/occurrences` | autenticado (geofence só com a flag D-018) |
 | POST | `/occurrences/geofence-check` | autenticado (mantido; o app não usa mais) |
-| POST | `/occurrences/:id/evaluations` | autenticado |
+| POST | `/occurrences/:id/evaluations` | autenticado; **rota antiga**, traduzida (UTIL = apoio, PERSISTE = voto de situação; D-036) |
 | PATCH · DELETE | `/occurrences/:id` (editar parcial · remoção suave) | só o **autor** e só "em análise" (403/409/404, D-032) |
 | GET | `/admin/occurrences/:id` | MANAGER/ADMIN |
 | PATCH | `/admin/occurrences/:id/status` | MANAGER/ADMIN |
@@ -97,7 +107,7 @@ AppCidade-/
 
 ### Modelo de dados (`prisma/schema.prisma`)
 
-`User` (role, cpf, cep, neighborhood, santosNeighborhoodId, `avatarUrl?`, `avatarPublicId?`, reputationScore **sem uso**) · `Category` · `Subcategory` (categoryId, name, description, sortOrder) · `Occurrence` (title, description, lat/lng, status, `subcategoryId?`, `deletedAt?` = removida pelo autor, D-032) · `OccurrenceMedia` (url, thumbnailUrl, publicId) · `SantosNeighborhood` (geom `Polygon 4326` + índice GIST) · `Evaluation` (unique userId+occurrenceId) · `OccurrenceStatusHistory` · `RefreshToken` (só o hash; D-033). Migrations: `20260823224831_foundation`, `20261115003036_subcategories` `20261115005535_user_avatar` e `20261118020421_occurrence_soft_delete` e `20261118231823_refresh_tokens` (todas depois da primeira são aditivas).
+`User` (role, `cpf?` (D-035), cep, neighborhood, santosNeighborhoodId, `avatarUrl?`, `avatarPublicId?`, reputationScore **sem uso**) · `Category` · `Subcategory` (categoryId, name, description, sortOrder) · `Occurrence` (title, description, lat/lng, status, `subcategoryId?`, `deletedAt?` = removida pelo autor, D-032) · `OccurrenceMedia` (url, thumbnailUrl, publicId) · `SantosNeighborhood` (geom `Polygon 4326` + índice GIST) · `Evaluation` (unique userId+occurrenceId) · `OccurrenceStatusHistory` · `RefreshToken` (só o hash; D-033) · `SituationVote`, `OccurrenceSupport`, `CommunityStateHistory`, `ContributionEvent` (livro-razão) e campos comunitários em `Occurrence` (D-036) · `Comment`, `ContentReport`, `Occurrence.hiddenAt/hiddenReason`, `User.blockedAt` (D-037). · `Notification` e `ContributionEvent.decisionReason` (D-038). Migrations: `20260823224831_foundation`, `20261115003036_subcategories` `20261115005535_user_avatar` e `20261118020421_occurrence_soft_delete` e `20261118231823_refresh_tokens`, `20261208120000_community_validation` (com migração de dados das avaliações), `20261209034513_moderation_comments` ("incorreta" → denúncia), `20261209042939_gamification_points` (todas depois da primeira são aditivas).
 
 ## 5. Estado das funcionalidades (conferido no código em 2026-11-14)
 
@@ -105,17 +115,18 @@ AppCidade-/
 |---|---|---|
 | Cadastro/login JWT + RBAC | Implementado | Sessão longa (D-033): access 15 min + refresh rotativo de 60 dias, renovado sozinho pelo app. Ver [[autenticacao-e-sessao]] |
 | CEP → bairro (ViaCEP) | Implementado | Só SP/Santos |
-| Geofencing PostGIS | Implementado, **desligado** | Flag `OCCURRENCE_GEOFENCE_ENABLED` (D-018). Seed tem só Gonzaga e Ponta da Praia (bboxes **aproximados**) |
+| Geofencing PostGIS | Implementado, **desligado** (fora das regras, D-034) | Flag `OCCURRENCE_GEOFENCE_ENABLED` (D-018/D-034). Seed tem só Gonzaga e Ponta da Praia (bboxes **aproximados**) |
 | Criar ocorrência (foto + local) | Implementado e testado (API + banco) | `(tabs)/create.tsx`: GPS **ou** ponto escolhido no mapa (`LocationPicker`); qualquer local. Ver [[ocorrencias-criacao-e-mapa]] |
 | Upload de imagem | Implementado | Local em `apps/api/uploads` ou Cloudinary |
 | Lista "perto de você" (`/nearby`) | Implementado (validado na web) | **2º botão** da navbar, com ícone próprio (`nav-nearby.svg`); **não** é a tela inicial (D-023/D-030). **Grade 3×N do Figma** com ilustração da categoria + título + distância (sem foto). Raio de 5 km (`lib/geo.ts`), por distância. Sem localização: todas, com aviso. D-021 |
 | Mapa (**tela inicial**, rota `/`) | Implementado (validado na web; falta o aparelho) | **Todas** as ocorrências; um marcador **por ocorrência** (sem agrupamento): **ícone da categoria** que diminui ao afastar (24–54 dp em degraus de 3 dp, z 12–18) e **bolinha do status** só bem afastado (z < 12), inclusive o selecionado; ícones sobrepostos se abrem em **leque visual** ligado ao ponto real, com ordem de desenho estável; bitmaps de `scripts/generate-pins.ps1` (P-013, D-027/D-031; limites em `lib/map-markers.ts`); **1º botão da navbar (casa)**; **busca de endereço** pelo geocodificador nativo (`lib/address-search.ts`, só Android/iOS, D-030); usuário com ponto + precisão, **sem direção** (D-030); seguir/recentralizar. "Ver no mapa"/criação abrem `/?focus=<id>&focusKey=<nonce>` (foco tem prioridade sobre seguir) |
 | Editar / remover a própria ocorrência | Implementado (API testada; falta o aparelho) | Só o autor e só "em análise"; remoção suave (votos e histórico ficam, fotos apagadas). Formulário compartilhado `components/OccurrenceForm`, rota `occurrence/edit/[id]`. Ver [[ocorrencias-edicao-e-remocao]], D-032 |
 | Relação ocorrência → bairro | Não existe | O bairro só existe no usuário |
-| Detalhe + avaliação comunitária | Implementado | **Modal único** `OccurrenceDetailsModal`/`OccurrenceDetails` (Home e mapa) e rota `/occurrence/[id]`. Só 1 foto pública (`thumbnailUrl`) |
+| Detalhe + validação comunitária | Implementado na branch `feature/gamificacao-validacao-comunitaria` (API testada; falta o aparelho) | **Modal único** `OccurrenceDetailsModal`/`OccurrenceDetails` e rota `/occurrence/[id]`, redesenhado: foto no topo, cartão "Situação na comunidade" (selo tracejado, votos, "também me afeta"), informações e histórico. Aviso de duplicata na criação. Ver [[gamificacao-e-validacao-comunitaria]], D-036 |
 | Mudança de status (API admin) | Implementado | Sem tela: não existe painel web nem tela de gestor |
 | Perfil "Minha Conta" + configurações | Implementado (API testada; web validada; falta o aparelho) | Figma 1:3343: foto, nome, "Membro desde", bairro; indicadores reais (ocorrências, avaliações **realizadas**, reputação D-024); "Minhas ocorrências" (10 + "Ver mais") → modal de detalhes. `app/settings.tsx`: foto, nome, CEP. Ver [[perfil-do-usuario]] |
-| Notificações | Placeholder | `PlaceholderScreen` |
+| Comentários, denúncia e moderação | Implementado na branch `feature/gamificacao-validacao-comunitaria` (API testada; falta o aparelho) | Comentários na linha do tempo dos detalhes ("Maria S.", selos, editar/excluir, denunciar); "Denunciar ocorrência"; tela `app/moderation.tsx` (ícone de escudo no perfil, só equipe); bloqueio de conta. D-037 |
+| Pontos, nível, confiabilidade e notificações | Implementado na branch `feature/gamificacao-validacao-comunitaria` (API testada; falta o aparelho) | Perfil: "Pontos" no lugar de "Reputação" + cartão de nível e confiabilidade; aba Notificações real com número de não lidas. D-038 |
 | Subcategorias | Implementado (API testada; UI validada na web) | Menu do Figma (`components/SubcategoryMenu.tsx`) ao tocar na categoria; persistida em `occurrences.subcategoryId` (D-022) |
 | IA, push, Gov.br, reputação definitiva | Não iniciado | Previstos no README (a reputação atual é provisória, D-024) |
 | Polígonos oficiais da Prefeitura | Não iniciado | |
@@ -147,6 +158,8 @@ Guia completo: [[AMBIENTE_DEV]]. Resumo: `npm install` → `npm run db:up` (Dock
 | Interface / Figma / tokens visuais | [[interface-figma]] |
 | Perfil, reputação, configurações | [[perfil-do-usuario]] |
 | Ambiente, Docker, Expo/EAS, builds | [[AMBIENTE_DEV]] (guia) · [[ambiente-e-builds]] (plano) |
+| Documentos do TCC (Capítulo 2, anteprojeto; arquivos em `cidade+/TCC/`) | [[documentacao-tcc]] |
+| Plano de marketing digital (arquivos em `cidade+/Marketing/`) | [[plano-de-marketing]] |
 | Modelos de plano e de prompt | [[_TEMPLATE]] · [[PROMPT_TEMPLATE]] |
 
 Planos ficam em `plans/` com frontmatter `status:`. Para listar: `grep -rn "^status:" AppCidade-/plans`.

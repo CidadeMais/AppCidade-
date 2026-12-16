@@ -44,18 +44,28 @@ export function computeReputation(counts: Partial<Record<EvaluationType, number>
   };
 }
 
-/** Agrega no banco (GROUP BY type) as avaliações recebidas pelo autor, sem carregar linhas. */
+/**
+ * Conta no banco o que outras pessoas deram às ocorrências do autor. Desde a D-036, "útil" é o
+ * apoio ("também me afeta") e "persiste" é o voto vigente "ainda está aqui"; "incorreta" segue
+ * nas avaliações antigas até a denúncia (Fase 2). O significado da nota não muda.
+ */
 export async function getUserReputation(userId: string) {
-  const groups = await prisma.evaluation.groupBy({
-    by: ["type"],
-    where: {
-      occurrence: { userId },
-      userId: { not: userId },
-    },
-    _count: { _all: true },
-  });
+  const [supports, stillThere, incorrect] = await Promise.all([
+    prisma.occurrenceSupport.count({ where: { occurrence: { userId }, userId: { not: userId } } }),
+    prisma.situationVote.count({
+      where: { occurrence: { userId }, userId: { not: userId }, supersededAt: null, kind: "STILL_THERE" },
+    }),
+    // "Incorreta" virou denúncia "falsa" (D-037); as rejeitadas pela moderação não pesam.
+    prisma.contentReport.count({
+      where: {
+        targetType: "OCCURRENCE",
+        reason: "FALSE",
+        status: { not: "REJECTED" },
+        reporterId: { not: userId },
+        targetId: { in: (await prisma.occurrence.findMany({ where: { userId }, select: { id: true } })).map((o) => o.id) },
+      },
+    }),
+  ]);
 
-  return computeReputation(
-    Object.fromEntries(groups.map((group) => [group.type, group._count._all])),
-  );
+  return computeReputation({ UTIL: supports, PERSISTE: stillThere, INCORRETA: incorrect });
 }

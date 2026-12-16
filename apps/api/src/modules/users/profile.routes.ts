@@ -1,5 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { authenticate } from "../../middleware/authenticate.js";
+import { z } from "zod";
+import { listNotifications, markRead, unreadCount } from "../gamification/gamification.service.js";
 import { publicBaseUrl, readImageUpload } from "../uploads/read-image-upload.js";
 import { myOccurrencesQuerySchema, updateProfileBodySchema } from "./profile.schemas.js";
 import {
@@ -18,6 +20,21 @@ export async function profileRoutes(app: FastifyInstance) {
   app.get("/me/profile", { preHandler: [authenticate] }, async (request) =>
     getMyProfile(request.authUser!.id),
   );
+
+  // Notificações dentro do app (D-038): consolidam os pontos antes de listar.
+  app.get("/me/notifications", { preHandler: [authenticate] }, async (request) => {
+    const query = myOccurrencesQuerySchema.parse(request.query);
+    return listNotifications(request.authUser!.id, query.skip, query.take);
+  });
+
+  app.get("/me/notifications/unread", { preHandler: [authenticate] }, async (request) =>
+    unreadCount(request.authUser!.id),
+  );
+
+  app.post("/me/notifications/read", { preHandler: [authenticate] }, async (request) => {
+    const body = z.object({ ids: z.array(z.string().uuid()).max(100).optional() }).parse(request.body ?? {});
+    return markRead(request.authUser!.id, body.ids);
+  });
 
   app.get("/me/occurrences", { preHandler: [authenticate] }, async (request) => {
     const query = myOccurrencesQuerySchema.parse(request.query);

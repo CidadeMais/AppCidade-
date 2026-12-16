@@ -39,6 +39,7 @@ function RootNavigator() {
         <Stack.Screen name="occurrence/[id]" />
         <Stack.Screen name="occurrence/edit/[id]" />
         <Stack.Screen name="settings" />
+        <Stack.Screen name="moderation" />
       </Stack.Protected>
       <Stack.Protected guard={!token}>
         <Stack.Screen name="(auth)" />

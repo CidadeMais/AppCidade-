@@ -6,6 +6,7 @@ import { resolveResidentialAddress } from "../cep/resolve-address.js";
 import { toPublicOccurrence } from "../occurrences/occurrence.dto.js";
 import { activeOccurrence, occurrencePublicInclude } from "../occurrences/occurrence.service.js";
 import type { UpdateProfileBody } from "./profile.schemas.js";
+import { gamificationSummary } from "../gamification/gamification.service.js";
 import { getUserReputation } from "./reputation.js";
 
 /** Figma "Minha Conta": a lista mostra as 10 mais recentes; o resto vem paginado. */
@@ -29,11 +30,13 @@ async function findUserOrThrow(userId: string) {
 export async function getMyProfile(userId: string) {
   const user = await findUserOrThrow(userId);
 
+  // Consolida os pontos pendentes antes de montar o resumo (D-038).
+  const gamification = await gamificationSummary(userId);
   const [occurrences, evaluationsGiven, reputation, recent] = await Promise.all([
     // Removidas pelo autor (D-032) não aparecem nem contam. A reputação continua contando os
     // votos recebidos nelas: remover não "limpa" avaliações negativas.
     prisma.occurrence.count({ where: { userId, ...activeOccurrence } }),
-    prisma.evaluation.count({ where: { userId } }),
+    countEvaluationsGiven(userId),
     getUserReputation(userId),
     prisma.occurrence.findMany({
       where: { userId, ...activeOccurrence },
@@ -55,7 +58,24 @@ export async function getMyProfile(userId: string) {
       reputation,
     },
     recentOccurrences: recent.map((occurrence) => toPublicOccurrence({ occurrence })),
+    /** Pontos, nível e faixa de confiabilidade (D-038). A `stats.reputation` (0–5) fica só para o app antigo. */
+    gamification,
   };
+}
+
+/**
+ * Avaliações que o usuário FEZ (D-036): apoios + ocorrências em que tem voto de situação vigente
+ * + avaliações antigas que ficaram em `evaluations` ("incorreta").
+ */
+async function countEvaluationsGiven(userId: string) {
+  const [supports, situations, legacy, reports] = await Promise.all([
+    prisma.occurrenceSupport.count({ where: { userId } }),
+    prisma.situationVote.count({ where: { userId, supersededAt: null } }),
+    prisma.evaluation.count({ where: { userId } }),
+    // "Incorreta" antiga virou denúncia (D-037).
+    prisma.contentReport.count({ where: { reporterId: userId, targetType: "OCCURRENCE", reason: "FALSE" } }),
+  ]);
+  return supports + situations + legacy + reports;
 }
 
 export async function listMyOccurrences(userId: string, skip: number, take: number) {

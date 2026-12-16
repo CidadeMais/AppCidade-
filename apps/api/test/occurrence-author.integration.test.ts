@@ -118,14 +118,14 @@ describe("edição e remoção pelo autor (D-032)", () => {
     const id = await createOccurrence(autor.token, "Detalhe do autor");
 
     const doAutor = await request("GET", `/occurrences/${id}`, { token: autor.token });
-    expect(doAutor.body.viewer).toEqual({ isAuthor: true, canEdit: true });
+    expect(doAutor.body.viewer).toMatchObject({ isAuthor: true, canEdit: true });
 
     const deOutro = await request("GET", `/occurrences/${id}`, { token: outro.token });
-    expect(deOutro.body.viewer).toEqual({ isAuthor: false, canEdit: false });
+    expect(deOutro.body.viewer).toMatchObject({ isAuthor: false, canEdit: false });
 
     const anonimo = await request("GET", `/occurrences/${id}`);
     expect(anonimo.status).toBe(200);
-    expect(anonimo.body.viewer).toEqual({ isAuthor: false, canEdit: false });
+    expect(anonimo.body.viewer).toMatchObject({ isAuthor: false, canEdit: false });
     expect(JSON.stringify(anonimo.body)).not.toContain(autor.id);
 
     // Token inválido não derruba a rota pública.
@@ -222,7 +222,7 @@ describe("edição e remoção pelo autor (D-032)", () => {
     expect(bloqueada.status).toBe(409);
     expect((await request("DELETE", `/occurrences/${id}`, { token: autor.token })).status).toBe(409);
     const detalhe = await request("GET", `/occurrences/${id}`, { token: autor.token });
-    expect(detalhe.body.viewer).toEqual({ isAuthor: true, canEdit: false });
+    expect(detalhe.body.viewer).toMatchObject({ isAuthor: true, canEdit: false });
   });
 
   it("remoção suave: some do app, mantém votos e histórico, apaga as fotos", async () => {
@@ -268,7 +268,8 @@ describe("edição e remoção pelo autor (D-032)", () => {
       include: { evaluations: true, statusHistory: true, media: true },
     });
     expect(row?.deletedAt).toBeInstanceOf(Date);
-    expect(row?.evaluations).toHaveLength(1);
+    // A "incorreta" do vizinho virou denúncia (D-037) e continua guardada.
+    expect(await prisma.contentReport.count({ where: { targetType: "OCCURRENCE", targetId: id } })).toBe(1);
     expect(row?.statusHistory.length).toBeGreaterThanOrEqual(1);
     expect(row?.media).toHaveLength(0);
   });

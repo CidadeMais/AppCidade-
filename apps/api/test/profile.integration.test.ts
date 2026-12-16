@@ -138,7 +138,8 @@ describe("perfil do usuário (D-024/D-025)", () => {
     await vote(vizinho.token, o2, "INCORRETA");
     await vote(vizinho.token, o3, "PERSISTE");
     await vote(terceira.token, o2, "UTIL");
-    // Voto da autora na própria ocorrência: conta como "realizada", NÃO entra na reputação.
+    // "Incorreta" da autora na própria ocorrência: desde a D-037 vira denúncia, e não se denuncia o
+    // próprio conteúdo, então não conta nem como "realizada" nem na reputação.
     await vote(autora.token, o1, "INCORRETA");
     // Voto da autora na ocorrência do vizinho: "realizada" por ela, "recebida" por ele.
     await vote(autora.token, doVizinho, "UTIL");
@@ -148,7 +149,7 @@ describe("perfil do usuário (D-024/D-025)", () => {
     expect(perfil.body.user).toMatchObject({ id: autora.id, name: "Autora Perfil", avatarUrl: null });
     expect(perfil.body.stats).toEqual({
       occurrences: 3,
-      evaluationsGiven: 2,
+      evaluationsGiven: 1,
       evaluationsReceived: 4,
       reputation: { score: 3.8, scale: 5, positive: 3, received: 4 },
     });

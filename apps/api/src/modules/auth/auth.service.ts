@@ -7,14 +7,11 @@ import { toPrivateUser } from "./auth.dto.js";
 import type { LoginBody, RegisterBody } from "./auth.schemas.js";
 
 export async function registerCitizen(input: RegisterBody) {
-  const existing = await prisma.user.findFirst({
-    where: {
-      OR: [{ email: input.email }, { cpf: input.cpf }],
-    },
-  });
+  // Cadastro pelo CEP (D-035): nome, e-mail, senha e CEP. O CPF não é pedido nem gravado.
+  const existing = await prisma.user.findUnique({ where: { email: input.email } });
 
   if (existing) {
-    throw new HttpError(409, "E-mail ou CPF já cadastrado.");
+    throw new HttpError(409, "E-mail já cadastrado.");
   }
 
   const address = await resolveResidentialAddress(input.cep);
@@ -23,7 +20,6 @@ export async function registerCitizen(input: RegisterBody) {
     data: {
       name: input.name,
       email: input.email,
-      cpf: input.cpf,
       cep: address.cep,
       neighborhood: address.neighborhoodName,
       santosNeighborhoodId: address.santosNeighborhoodId,
@@ -42,6 +38,9 @@ export async function login(input: LoginBody) {
 
   if (!user || !(await verifyPassword(input.password, user.passwordHash))) {
     throw new HttpError(401, "E-mail ou senha inválidos.");
+  }
+  if (user.blockedAt) {
+    throw new HttpError(403, "Sua conta está bloqueada pela moderação.");
   }
 
   return createSession(user);

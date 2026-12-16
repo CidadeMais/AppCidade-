@@ -59,6 +59,10 @@ export async function refreshSession(refreshToken: string) {
   if (stored.revokedAt && now - stored.revokedAt.getTime() > ROTATION_GRACE_MS) {
     throw invalidSession();
   }
+  // Conta bloqueada pela moderação (D-037) não renova a sessão.
+  if (stored.user.blockedAt) {
+    throw new HttpError(403, "Sua conta está bloqueada pela moderação.");
+  }
 
   if (!stored.revokedAt) {
     // Condicional: duas renovações simultâneas com o mesmo token não revogam duas vezes.

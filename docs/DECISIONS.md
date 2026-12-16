@@ -1,6 +1,6 @@
 ---
 tipo: registro-de-decisoes
-atualizado: 2026-11-13
+atualizado: 2026-11-23
 ---
 
 # Decisões técnicas
@@ -88,7 +88,7 @@ Não exige mudança de código (o `MapCanvas.tsx` tem ~30 linhas), o Maps SDK mo
 Origem: [[ambiente-e-builds]].
 
 ## D-018 — Regra de bairro na criação de ocorrências desativada temporariamente (flag)
-**Data:** 2026-11-14 · **Status:** Vigente (temporária) · **Suspende** D-008 apenas na criação de ocorrências
+**Data:** 2026-11-14 · **Status:** **Substituída por D-034** (2026-11-23), que torna a mudança definitiva · **Suspendia** D-008 apenas na criação de ocorrências
 A pedido do usuário, qualquer pessoa autenticada pode criar ocorrências em qualquer local. A regra fica atrás de `OCCURRENCE_GEOFENCE_ENABLED` (padrão `false`, em `apps/api/src/config/env.ts`); para reativar, basta `true` no `.env`. A estrutura de bairros, o `geofencing.ts` e o endpoint `geofence-check` foram mantidos. O app deixou de chamar o `geofence-check` (a regra não fica ativa só de um lado). A validação de faixa das coordenadas, que antes só existia dentro do geofence, foi para o schema Zod e vale sempre. Não foi criada relação ocorrência→bairro (exigiria migration). Junto com isso, o seed deixou de criar ocorrências fictícias e passou a removê-las.
 Origem: [[ocorrencias-criacao-e-mapa]].
 
@@ -123,7 +123,7 @@ Origem: [[ocorrencias-criacao-e-mapa]].
 Origem: [[ocorrencias-criacao-e-mapa]].
 
 ## D-024 — Reputação provisória: 5 × positivas ÷ avaliações recebidas (calculada no backend)
-**Data:** 2026-11-14 · **Status:** Vigente (provisória, para testes) · **Substitui** a parte de algoritmo da D-012
+**Data:** 2026-11-14 · **Status:** **Substituída na tela por D-038** (2026-12-09): o perfil mostra pontos, nível e faixa de confiabilidade; a nota 0–5 continua só na API, para o app antigo. Antes: Vigente (provisória, para testes) · **Substitui** a parte de algoritmo da D-012
 - **Por quê:** as avaliações **não têm nota** (`UTIL | PERSISTE | INCORRETA`), então a média de notas pedida não se aplica. A adaptação mantém a escala 0–5 do Figma ("4.8").
 - **Regra:** `score = 5 × (UTIL + PERSISTE) ÷ total`, com uma casa decimal.
   - **Positivas:** UTIL (o relato ajudou) e PERSISTE (alguém confirmou o problema). **Negativa:** INCORRETA.
@@ -342,4 +342,117 @@ Origem: [[ocorrencias-edicao-e-remocao]].
 - **Alternativa descartada:** JWT de 30 a 90 dias. Um token vazado valeria por meses e o logout não o invalidaria.
 - **Compatibilidade:** quem já está logado com a versão antiga (sem refresh token) entra uma última vez; depois, a sessão é longa.
 Origem: [[autenticacao-e-sessao]].
+
+## D-034 — Ocorrências em qualquer local: restrição ao bairro residencial removida das regras de negócio
+**Data:** 2026-11-23 · **Status:** Vigente · substitui D-018 (torna definitiva) · orientação do professor orientador, repassada pelo usuário
+- **Decisão:** o usuário autenticado pode registrar uma ocorrência em **qualquer local**, sem vínculo com o bairro do CEP residencial. A regra "só dentro do próprio bairro" deixa de ser regra de negócio do Cidade+ (documentação do projeto e documentos do TCC).
+- **Código:** nenhuma mudança. O comportamento já era esse desde a D-018 (flag `OCCURRENCE_GEOFENCE_ENABLED`, padrão `false`). `geofencing.ts`, a rota `geofence-check` e os polígonos ficam como recurso desligado; religar exige nova decisão.
+- **Continua valendo:** o CEP residencial no cadastro e a resolução do bairro no backend (D-008, parte do cadastro), a validação de faixa das coordenadas e a foto obrigatória.
+- **Pendente de investigação:** se a orientação quis dizer "qualquer local de Santos" (limite do município) em vez de "qualquer local". Hoje o código não restringe ao município.
+Origem: [[documentacao-tcc]].
+
+## D-035 — Cadastro sem CPF obrigatório (só CEP de Santos); abuso tratado por moderação
+**Data:** 2026-11-27 · **Status:** **Implementada em 2026-12-08** (branch `feature/gamificacao-validacao-comunitaria`): `users.cpf` opcional; o cadastro não pede nem grava CPF (o app antigo ainda envia e o valor é ignorado). O Capítulo 2 do TCC ainda cita o CPF
+- **Motivo:**
+  - o CPF foi pedido para inibir conteúdo ofensivo, mas a API só confere 11 dígitos, sem validação; um CPF inventado passa;
+  - ele aumenta o atrito na conversão e o volume de dados pessoais (princípio da necessidade, LGPD).
+- **Decisão:** o cadastro passa a pedir nome, e-mail, senha e CEP de Santos.
+- **Proteção contra abuso:** moderação (votos "incorreta", denúncia, retirada pela equipe e bloqueio de conta), a implementar.
+- **Alternativa futura:** login com Gov.br, se a identificação forte voltar a ser necessária.
+- **Ao implementar:**
+  - tirar o CPF de `auth.schemas.ts` e das telas de cadastro;
+  - tornar `users.cpf` opcional por migration aditiva (não apagar os dados existentes sem decidir);
+  - atualizar o Capítulo 2 do TCC.
+
+Origem: [[plano-de-marketing]].
+
+## D-036 — Validação comunitária em duas camadas (Fases 0 e 1 do plano de gamificação)
+**Data:** 2026-12-08 · **Status:** Implementada na branch `feature/gamificacao-validacao-comunitaria` (API testada; app sem teste no aparelho) · substitui a regra "1 voto por usuário" da avaliação antiga
+- **Duas camadas:** o **status oficial** (7 status) continua só do gestor. A comunidade gera um **estado comunitário** separado, mostrado ao lado:
+  - sem confirmação, confirmada, em verificação, possivelmente resolvida, resolvida pela comunidade, reaberta;
+  - "desatualizada" é só exibição, depois de 60 dias.
+  - **Motivo:** não confundir "consertado" com "a comunidade acha que sumiu" (plano, seção 6.1).
+- **Voto de situação** ("ainda está aqui" / "parece resolvido"):
+  - histórico completo; vale o último de cada pessoa; mudar exige 24 h;
+  - só contam votos dos últimos 30 dias, de conta com 24 h ou mais **no momento do voto**;
+  - o "ainda está aqui" do autor é registrado, mas não confirma;
+  - o "parece resolvido" do autor leva a "possivelmente resolvida".
+- **Resolução:** ≥ 3 pessoas, ≥ 75% e recência, depois quarentena de 7 dias.
+  - Reabertura: 1 contestação na quarentena, ou 2 pessoas em até 90 dias depois de resolvida.
+  - Status oficial encerrado congela tudo (409).
+  - Motor puro em `modules/community/community-state.ts`, aplicado com `SELECT … FOR UPDATE`.
+- **Prazos calculados na leitura,** sem agendador: a quarentena vencida aparece na hora e é gravada na próxima escrita.
+- **Distância:** só a faixa (perto, médio, longe, sem localização); as coordenadas de quem vota não são guardadas. Na Fase 1, todos os votos pesam 1.
+- **"Também me afeta":** apoio separado, sem validar existência. O autor não apoia a própria ocorrência.
+- **Livro-razão** (`contribution_events`):
+  - grava eventos **pendentes** desde já, com os pontos propostos e uma **cópia do bairro de residência (CEP)**;
+  - os pontos e o ranking por bairro da Fase 3/4 serão calculados retroativamente, sem depender dos polígonos;
+  - a remoção da ocorrência reverte o evento da criação.
+- **Avaliações antigas migradas:**
+  - `PERSISTE` → voto "ainda está aqui"; `UTIL` → apoio;
+  - `INCORRETA` fica em `evaluations` até a denúncia (Fase 2);
+  - os votos do autor na própria ocorrência ficam onde estavam.
+  - `POST /occurrences/:id/evaluations` continua para o app antigo, traduzido; o DTO mantém `votes`.
+  - A reputação 0–5 (D-024) é recalculada com as tabelas novas, sem mudar o significado.
+- **Fase 0:**
+  - "meu voto" no detalhe (corrige o 409 ao reabrir);
+  - aviso de duplicata a menos de 50 m na mesma categoria;
+  - limite de requisições: 300/min por IP; votos e apoios 30/h; criação 10/dia; foto 30/h; login 10 a cada 15 min; cadastro 5/h.
+  - O limitador é **próprio, em memória** (`plugins/rate-limit.ts`), porque o `npm install @fastify/rate-limit` falhou com erro interno do instalador. Serve para uma instância; com várias, usar Redis.
+  - `trustProxy` em produção.
+- **Fora:** comentários, denúncia e moderação (Fase 2); pontos visíveis e confiabilidade (Fase 3); selo no mapa; notificações.
+Origem: [[gamificacao-e-validacao-comunitaria]].
+
+## D-037 — Fase 2: denúncia, moderação dentro do app e comentários com "Maria S."
+**Data:** 2026-12-09 · **Status:** Implementada na branch `feature/gamificacao-validacao-comunitaria` (API testada; app sem teste no aparelho) · complementa D-035 (sem CPF, a moderação é a proteção contra abuso) e D-036
+- **Comentários:**
+  - lista plana na linha do tempo, de 3 a 500 caracteres;
+  - selo do voto de situação feito até 1 h antes;
+  - editar até 15 min ("editado"); excluir é lógico ("removido pelo autor");
+  - sem foto e sem pontos;
+  - filtro curto de palavrões, sem acento e por palavra inteira, que bloqueia o envio.
+  - **Identidade (escolha do usuário): "Maria S."** (primeiro nome + inicial do último sobrenome) + foto, com os selos "Autor do relato" e "Prefeitura". A ocorrência em si continua sem autor (regra 4); quem comenta na própria ocorrência se identifica, e o app avisa antes.
+- **Denúncia:**
+  - ocorrência (falsa, duplicada, local errado, inapropriada) ou comentário (falsa, inapropriada);
+  - uma por pessoa por alvo; não se denuncia o próprio conteúdo;
+  - **3 denúncias abertas de pessoas diferentes ocultam até a revisão.** A ocorrência oculta sai do mapa, das listas e do detalhe público e não recebe votos; o autor e a moderação veem com aviso. O comentário oculto aparece como "em revisão".
+- **Moderação dentro do app** (escolha do usuário), na rota `/moderation`, que aparece no perfil só para MANAGER/ADMIN:
+  - fila com prévia, motivos e autor;
+  - **procede:** oculto de vez; em ocorrência, o evento da criação é revertido, o autor recebe −10 pendente e cada denunciante +2 pendentes;
+  - **não procede:** denúncias rejeitadas; o conteúdo volta se estava oculto por denúncia;
+  - "Mudar status" usa a rota oficial que já existia.
+- **Bloqueio de conta** (só ADMIN, `users.blockedAt`): a conta não grava nada (403 em escrita), não entra e não renova a sessão (os tokens são revogados). Contas da equipe não podem ser bloqueadas por aqui.
+- **"Incorreta" antiga** → denúncia "falsa" aberta (migration `20261209034513_moderation_comments`; a rota antiga também cria denúncia). A do autor na própria ocorrência não faz nada. A reputação (D-024) conta denúncias "falsa" recebidas **não rejeitadas** como negativas.
+- **Alternativas descartadas:**
+  - painel web: projeto maior, fica para quando houver prefeitura;
+  - comentários anônimos: atraem ofensa;
+  - nome completo: exposição desnecessária (LGPD).
+Origem: [[gamificacao-e-validacao-comunitaria]].
+
+## D-038 — Fase 3: pontos concedidos, nível, confiabilidade em faixas, peso dos votos e notificações dentro do app
+**Data:** 2026-12-09 · **Status:** Implementada na branch `feature/gamificacao-validacao-comunitaria` (API testada; app sem teste no aparelho) · substitui a D-024 na tela
+- **Consolidação do livro-razão** (`modules/gamification`), sem agendador: roda ao abrir o perfil ou as notificações.
+  - **Criação (10):** concedida quando confirmada ou quando o oficial avançou.
+  - **"Ainda está aqui" (2):** concedido com a confirmação ou reabertura em torno do voto, ou com o oficial em atendimento ou resolvido.
+  - **"Parece resolvido" (3):** concedido com o oficial resolvido ou resolvida pela comunidade há 30 dias; revertido se reaberta.
+  - Ocorrência inválida ou ocultada pela moderação reverte tudo.
+  - Voto suspeito fica retido.
+  - **Teto: 30 pontos por dia** (São Paulo) vindos de votos.
+  - O motivo fica em `decisionReason`.
+- **Nível** pelos pontos positivos (tabela 7.4), para a penalidade não derrubar.
+  - **Confiabilidade** = (acertos + 2) ÷ (decididos + 4). Remoção pelo autor e teto não contam como erro; denúncia rejeitada vale 0,5.
+  - **Faixas** no perfil (escolha do usuário): Nova, Em formação, Confiável, Muito confiável. **A nota 0–5 sai da tela.** Sem ranking.
+- **Peso do voto** = 0,5 + confiabilidade (de 0,5 a 1,5). A proporção de 75% e a maioria usam o peso; os mínimos de pessoas não.
+- **Detecção simples** (`suspicious`):
+  - 3+ contas com menos de 7 dias (sem o autor) votando o mesmo na mesma ocorrência em 15 min;
+  - 5+ votos da mesma pessoa em 10 min a menos de 500 m.
+- **Notificações dentro do app** (escolha do usuário; sem push), na tabela `notifications`:
+  - estado comunitário e status oficial (para o autor);
+  - comentário novo;
+  - moderação;
+  - pontos concedidos ou não confirmados (agrupados);
+  - novo nível.
+  - A aba lista, marca como lida e mostra o número de não lidas no ícone.
+- **Fora:** benefícios de "muito confiável" (quarentena menor e ocultação com 2 denúncias), revisão manual de suspeitos, ranking e destaques por bairro (Fase 4), push.
+Origem: [[gamificacao-e-validacao-comunitaria]].
 

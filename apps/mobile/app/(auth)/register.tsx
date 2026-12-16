@@ -12,7 +12,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { AuthTextField } from "../../components/AuthTextField";
 import { PrimaryButton } from "../../components/PrimaryButton";
 import { api, ApiError } from "../../lib/api";
-import { formatCep, formatCpf, onlyDigits } from "../../lib/format";
+import { formatCep, onlyDigits } from "../../lib/format";
 import type { AuthResponse } from "../../lib/types";
 import { useAuthStore } from "../../store/auth";
 import { colors, type } from "../../theme";
@@ -20,6 +20,8 @@ import { colors, type } from "../../theme";
 /**
  * Figma: "Frame - Cadastro" (87:1327). Diferenças intencionais: o Figma tem "Celular", que a
  * API não aceita (omitido), e não tem "CEP", que a API exige para resolver o bairro (mantido).
+ * O CPF não é mais pedido (D-035): o cadastro é feito pelo CEP, que define o bairro mostrado
+ * no perfil e usado no agrupamento futuro dos pontos (D-036).
  */
 export default function RegisterScreen() {
   const applySession = useAuthStore((state) => state.applySession);
@@ -27,7 +29,6 @@ export default function RegisterScreen() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [passwordConfirm, setPasswordConfirm] = useState("");
-  const [cpf, setCpf] = useState("");
   const [cep, setCep] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -48,7 +49,6 @@ export default function RegisterScreen() {
           name,
           email,
           password,
-          cpf: onlyDigits(cpf),
           cep: onlyDigits(cep),
         },
       });
@@ -98,15 +98,7 @@ export default function RegisterScreen() {
             autoComplete="email"
           />
           <AuthTextField
-            label="CPF"
-            value={cpf}
-            onChangeText={(value) => setCpf(formatCpf(value))}
-            placeholder="000.000.000-00"
-            placeholderTone="muted"
-            keyboardType="number-pad"
-          />
-          <AuthTextField
-            label="CEP residencial (Santos/SP)"
+            label="CEP de onde você mora (Santos/SP)"
             value={cep}
             onChangeText={(value) => setCep(formatCep(value))}
             placeholder="11030-000"

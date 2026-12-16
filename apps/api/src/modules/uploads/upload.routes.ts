@@ -6,7 +6,7 @@ import { publicBaseUrl, readImageUpload } from "./read-image-upload.js";
 export async function uploadRoutes(app: FastifyInstance) {
   app.post(
     "/uploads/image",
-    { preHandler: [authenticate] },
+    { preHandler: [authenticate], config: { rateLimit: { max: 30, timeWindow: "1 hour" } } },
     async (request) => {
       const { buffer, mime } = await readImageUpload(request);
 

@@ -45,6 +45,40 @@ export const createOccurrenceBodySchema = z.object({
   media: z.array(mediaSchema).min(1, "A ocorrência precisa de pelo menos uma foto."),
 });
 
+/** Voto de situação (D-036). A posição só vira faixa de distância; não é guardada. */
+export const situationBodySchema = z
+  .object({
+    kind: z.enum(["STILL_THERE", "RESOLVED"]),
+    latitude: z.number().finite().min(-90).max(90).optional(),
+    longitude: z.number().finite().min(-180).max(180).optional(),
+  })
+  .refine((body) => (body.latitude === undefined) === (body.longitude === undefined), {
+    message: "Envie latitude e longitude juntas.",
+  });
+
+export const similarQuerySchema = z.object({
+  latitude: z.coerce.number().finite().min(-90).max(90),
+  longitude: z.coerce.number().finite().min(-180).max(180),
+  categoryId: z.string().uuid("Categoria inválida."),
+});
+
+export const commentBodySchema = z.object({
+  body: z.string({ required_error: "Escreva o comentário." }).max(2000),
+});
+
+export const reportBodySchema = z.object({
+  targetType: z.enum(["OCCURRENCE", "COMMENT"]),
+  targetId: z.string().uuid("Conteúdo inválido."),
+  reason: z.enum(["FALSE", "DUPLICATE", "WRONG_LOCATION", "INAPPROPRIATE"]),
+  note: z.string().trim().max(300, "A observação pode ter no máximo 300 caracteres.").optional(),
+});
+
+export const decisionBodySchema = z.object({
+  targetType: z.enum(["OCCURRENCE", "COMMENT"]),
+  targetId: z.string().uuid(),
+  decision: z.enum(["UPHOLD", "REJECT"]),
+});
+
 export const evaluationBodySchema = z.object({
   type: z.enum(["UTIL", "PERSISTE", "INCORRETA"]),
 });

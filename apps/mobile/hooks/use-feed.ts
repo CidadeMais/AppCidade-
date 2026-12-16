@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../lib/api";
-import type { Category, PublicOccurrence } from "../lib/types";
+import type { Category, PublicOccurrence, TimelineItem } from "../lib/types";
 import { useAuthStore } from "../store/auth";
 
 /** Ordem de exibição do Figma (chips e grade de categorias). Desconhecidas vão antes de "Outros". */
@@ -39,6 +39,19 @@ export function useOccurrence(id: string) {
   return useQuery({
     queryKey: ["occurrences", id, userId],
     queryFn: () => api<PublicOccurrence>(`/occurrences/${id}`),
+    enabled: Boolean(id),
+  });
+}
+
+/**
+ * Linha do tempo (criação, status oficial, comunidade e comentários; D-036/D-037). Com o token,
+ * marca os próprios comentários; o id do usuário fica na chave do cache.
+ */
+export function useTimeline(id: string) {
+  const userId = useAuthStore((state) => state.user?.id ?? null);
+  return useQuery({
+    queryKey: ["occurrences", id, "timeline", userId],
+    queryFn: () => api<TimelineItem[]>(`/occurrences/${id}/timeline`),
     enabled: Boolean(id),
   });
 }

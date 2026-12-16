@@ -6,12 +6,13 @@ import { loginBodySchema, refreshBodySchema, registerBodySchema } from "./auth.s
 import { refreshSession, revokeSession } from "./session.js";
 
 export async function authRoutes(app: FastifyInstance) {
-  app.post("/auth/register", async (request) => {
+  // Limites por IP contra cadastro em massa e tentativa de senha (D-036, Fase 0).
+  app.post("/auth/register", { config: { rateLimit: { max: 5, timeWindow: "1 hour" } } }, async (request) => {
     const body = registerBodySchema.parse(request.body);
     return registerCitizen(body);
   });
 
-  app.post("/auth/login", async (request) => {
+  app.post("/auth/login", { config: { rateLimit: { max: 10, timeWindow: "15 minutes" } } }, async (request) => {
     const body = loginBodySchema.parse(request.body);
     return login(body);
   });

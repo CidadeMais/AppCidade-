@@ -1,7 +1,7 @@
 import type { BottomTabBarProps } from "@react-navigation/bottom-tabs";
 import { BlurView } from "expo-blur";
 import type { FC } from "react";
-import { Platform, Pressable, StyleSheet, View } from "react-native";
+import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { SvgProps } from "react-native-svg";
 import NavHome from "../assets/figma/nav-home.svg";
@@ -9,6 +9,8 @@ import NavNearby from "../assets/figma/nav-nearby.svg";
 import NavNotify from "../assets/figma/nav-notify.svg";
 import NavProfile from "../assets/figma/nav-profile.svg";
 import NavReport from "../assets/figma/nav-report.svg";
+import { useUnreadCount } from "../hooks/use-notifications";
+import { badgeText } from "../lib/gamification";
 import { colors } from "../theme";
 
 /**
@@ -41,6 +43,9 @@ export function useTabBarSpace() {
  */
 export function AppTabBar({ state, navigation }: BottomTabBarProps) {
   const insets = useSafeAreaInsets();
+  // Não lidas (D-038): número no ícone de notificações.
+  const unread = useUnreadCount();
+  const badge = badgeText(unread.data ?? 0);
 
   return (
     <View style={[styles.wrap, { paddingBottom: Math.max(insets.bottom, 12) }]}>
@@ -72,7 +77,9 @@ export function AppTabBar({ state, navigation }: BottomTabBarProps) {
               key={route.key}
               onPress={onPress}
               accessibilityRole="tab"
-              accessibilityLabel={entry?.label ?? route.name}
+              accessibilityLabel={
+                route.name === "notifications" && badge ? `${entry?.label}, ${badge} não lidas` : (entry?.label ?? route.name)
+              }
               accessibilityState={{ selected: focused }}
               style={({ pressed }) => [
                 styles.item,
@@ -82,6 +89,11 @@ export function AppTabBar({ state, navigation }: BottomTabBarProps) {
             >
               {entry ? <entry.Icon width={ICON_SIZE} height={ICON_SIZE} /> : null}
               {focused ? <View style={styles.activeDot} /> : null}
+              {route.name === "notifications" && badge ? (
+                <View style={styles.badge}>
+                  <Text style={styles.badgeText}>{badge}</Text>
+                </View>
+              ) : null}
             </Pressable>
           );
         })}
@@ -139,5 +151,22 @@ const styles = StyleSheet.create({
   },
   pressed: {
     opacity: 0.35,
+  },
+  badge: {
+    position: "absolute",
+    top: 10,
+    right: 10,
+    minWidth: 18,
+    height: 18,
+    paddingHorizontal: 4,
+    borderRadius: 9,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: colors.error,
+  },
+  badgeText: {
+    color: colors.onPrimary,
+    fontSize: 11,
+    fontWeight: "800",
   },
 });
